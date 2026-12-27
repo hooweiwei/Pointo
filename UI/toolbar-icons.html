@@ -1,0 +1,29 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pointo · 工具栏图标对照</title>
+<style>
+*{box-sizing:border-box}body{background:#151618;color:#f2f3f5;font:14px/1.55 -apple-system,BlinkMacSystemFont,sans-serif;max-width:970px;margin:48px auto;padding:0 24px}a{color:#9dcaf9;text-decoration:none}a:hover{text-decoration:underline}h1{font-weight:550;font-size:24px}p{color:#bfc2c8}h2{font-size:15px;font-weight:500;margin:26px 0 10px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:9px}article{display:grid;grid-template-columns:36px 1fr;align-items:center;gap:5px 10px;padding:12px;background:#232529;border:1px solid #35383c;border-radius:10px}img{filter:invert(1);width:22px;height:22px;justify-self:center}article a{display:block;font:12px/1.6 ui-monospace,monospace}input,textarea{grid-column:1/-1;background:#1b1c20;color:white;border:1px solid #42444a;border-radius:6px;padding:7px 9px;width:100%;font:inherit}textarea{height:105px}button{padding:7px 15px;border:0;background:#96c8fd;color:#121e2c;border-radius:6px;cursor:pointer-2;margin:10px 0 40px}header{background:#202126;display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:9px 14px;border:1px solid #42444a;border-radius:12px;width:fit-content;margin:24px 0}header img{width:18px;height:18px}i{height:18px;border-left:1px solid #505257}
+</style>
+<h1>Pointo · 工具栏图标对照</h1>
+<p>当前使用 <a href="https://tabler.io/icons" target="_blank" rel="noopener">Tabler Icons ↗</a> 的线框系列，编号使用 Filled，箭头使用 Kubai Line。点击英文名称查看官方原图，挑好后填入替换名称或链接。输入内容只在本页保留，关闭前请复制清单。</p>
+<header></header><main></main>
+<h2>替换清单</h2><textarea aria-label="替换清单" readonly placeholder="填写上面的替换名称后，这里会列出改动。"></textarea><br><button>复制清单</button>
+<script>
+const groups=[
+['标注','选择:pointer-2 手绘:pencil 箭头:arrow-up-right 圆角矩形:rectangle 文字:square-letter-t 编号:circle-number-1 模糊:matrix 取色:color-picker 标尺:ruler-2'],
+['编辑','撤销:arrow-back-up 重做:arrow-forward-up 清除所有标记:eraser'],
+['识别与指令','识别文字:text-recognition 翻译:language 快捷指令:stack-2'],
+['图片操作','固定:pin 保存:download 拷贝:copy 关闭:x'],
+['子工具和状态','线条:slash 矩形:square 椭圆:oval-vertical 粗体:bold 删除:trash 展开:chevron-down 提示:alert-circle 运行中:hourglass-high']]
+const main=document.querySelector('main'),header=document.querySelector('header'),out=document.querySelector('textarea'),btn=document.querySelector('button')
+groups.forEach(([title,list],i)=>{
+  main.insertAdjacentHTML('beforeend','<h2>'+title+'</h2><section></section>')
+  if(i>0&&i<4)header.append(document.createElement('i'))
+  list.split(' ').forEach(pair=>{
+    const [label,id]=pair.split(':'),kubai=id==='arrow-up-right',family=kubai?'Kubai':'Tabler',url=kubai?'https://icons.kubai.design/icons/?style=line&q=arrow-up-right&icon=arrow-up-right':'https://tabler.io/icons/icon/'+id+(id==='circle-number-1'?'?style=filled':''),img='<img alt="'+label+'" title="'+label+'" src="../Resources/'+family+'/'+id+'.svg">'
+    if(i<4)header.insertAdjacentHTML('beforeend',img)
+    main.lastChild.insertAdjacentHTML('beforeend','<article>'+img+'<div>'+label+'<a target="_blank" rel="noopener" href="'+url+'">'+id+' ↗</a></div><input data-label="'+label+'" aria-label="'+label+'替换图标" placeholder="新图标名称或链接"></article>')
+  })
+})
+main.oninput=()=>{btn.textContent='复制清单';out.value=Array.from(main.querySelectorAll('input')).filter(el=>el.value.trim()).map(el=>el.dataset.label+' → '+el.value.trim()).join('\n')}
+btn.onclick=async()=>{if(!out.value)return;out.select();try{await navigator.clipboard.writeText(out.value);btn.textContent='已复制'}catch{btn.textContent='请按 ⌘C 复制'}}
+</script></html>

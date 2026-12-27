@@ -1,0 +1,192 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+func makeName(_ date: Date = Date()) -> String {
+  let f = DateFormatter()
+  f.locale = Locale(identifier: "en_US_POSIX")
+  f.dateFormat = "'Screenshot' yyyy-MM-dd 'at' HH.mm.ss'.png'"
+  return f.string(from: date)
+}
+func loadImage(_ image: NSImage) -> CGImage? {
+  guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+  return cg
+}
+func readImage(_ url: URL) -> CGImage? {
+  guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+    let info = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+    let w = info[kCGImagePropertyPixelWidth] as? Int,
+    let h = info[kCGImagePropertyPixelHeight] as? Int
+  else { return NSImage(contentsOf: url).flatMap(loadImage) }
+  return CGImageSourceCreateThumbnailAtIndex(
+    src, 0,
+    [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: max(w, h),
+    ] as CFDictionary)
+}
+func png(_ image: CGImage) -> Data? {
+  NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+}
+func copyString(_ s: String) {
+  let pb = NSPasteboard.general
+  pb.clearContents()
+  if pb.setString(s, forType: .string) { notice("已拷贝") } else { pointoAlert("拷贝失败") }
+}
+let cacheBase = FileManager.default.temporaryDirectory.appendingPathComponent(
+  "Pointo-\(getuid())", isDirectory: true)
+func stage(_ data: Data, _ name: String, folder: String) throws -> URL {
+  let directory = cacheBase.appendingPathComponent(folder).appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(
+    at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+  let url = directory.appendingPathComponent(name)
+  try data.write(to: url, options: .atomic)
+  return url
+}
+func cleanCache() {
+  let fm = FileManager.default
+  for (sub, age) in [("Clipboard", 86400.0), ("Runs", 86400.0)] {
+    guard
+      let items = try? fm.contentsOfDirectory(
+        at: cacheBase.appendingPathComponent(sub), includingPropertiesForKeys: [.creationDateKey])
+    else { continue }
+    for url in items {
+      guard UUID(uuidString: url.lastPathComponent) != nil else { continue }
+      if let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate,
+        created.timeIntervalSinceNow < -age
+      {
+        try? fm.removeItem(at: url)
+      }
+    }
+  }
+}
+func deliver(_ cg: CGImage, _ name: String, pasteboard: NSPasteboard = .general) -> Bool {
+  guard let data = png(cg) else {
+    pointoAlert("无法编码图片")
+    return false
+  }
+  let item = NSPasteboardItem()
+  guard item.setData(data, forType: .png) else { return false }
+  let file = try? stage(data, name, folder: "Clipboard")
+  if let file { item.setString(file.absoluteString, forType: .fileURL) }
+  pasteboard.clearContents()
+  guard pasteboard.writeObjects([item]) else {
+    if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    pointoAlert("无法写入剪贴板")
+    return false
+  }
+  if file == nil { notice("已拷贝图片，但无法附带文件名") }
+  return true
+}
+func savePNG(_ cg: CGImage, _ name: String, _ source: URL? = nil) -> Bool {
+  let panel = NSSavePanel()
+  panel.nameFieldStringValue = name
+  panel.allowedContentTypes = [.png]
+  panel.canCreateDirectories = true
+  if let dir = defaults.url(forKey: "folder"), FileManager.default.isWritableFile(atPath: dir.path)
+  {
+    panel.directoryURL = dir
+  }
+  guard panel.runModal() == .OK, let url = panel.url else { return false }
+  let inputID = try? source?.resourceValues(forKeys: [.fileResourceIdentifierKey])
+    .fileResourceIdentifier
+  let destinationID = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey])
+    .fileResourceIdentifier
+  if (inputID != nil && inputID?.isEqual(destinationID) == true)
+    || url.resolvingSymlinksInPath().standardizedFileURL
+      == source?.resolvingSymlinksInPath().standardizedFileURL
+  {
+    pointoAlert("请选择其他文件名，保留原图")
+    return false
+  }
+  guard let data = png(cg) else {
+    pointoAlert("无法编码图片")
+    return false
+  }
+  do {
+    try data.write(to: url, options: .atomic)
+    if !defaults.bool(forKey: "fixedFolder") {
+      defaults.set(url.deletingLastPathComponent(), forKey: "folder")
+    }
+    notice("图片已保存")
+    return true
+  } catch {
+    pointoAlert("保存失败", error.localizedDescription)
+    return false
+  }
+}
+final class Pin: NSImageView {
+  let cg: CGImage, name: String
+  let panel = NSPanel(
+    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable],
+    backing: .buffered, defer: false)
+  var base: CGSize = .zero
+  init(_ cg: CGImage, _ name: String) {
+    self.cg = cg
+    self.name = name
+    super.init(frame: .zero)
+    panel.isReleasedWhenClosed = false
+    panel.level = .floating
+    panel.hidesOnDeactivate = false
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.contentView = self
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    image = NSImage(cgImage: cg, size: CGSize(width: cg.width, height: cg.height))
+    imageScaling = .scaleProportionallyUpOrDown
+    let s = activeScreen()
+    let r = s.visibleFrame
+    let scale = min(
+      1 / s.backingScaleFactor, r.width * 0.7 / CGFloat(cg.width),
+      r.height * 0.7 / CGFloat(cg.height))
+    base = CGSize(width: CGFloat(cg.width) * scale, height: CGFloat(cg.height) * scale)
+    panel.aspectRatio = base
+    panel.setFrame(
+      CGRect(
+        x: r.midX - base.width / 2, y: r.midY - base.height / 2, width: base.width,
+        height: base.height), display: true)
+    let m = NSMenu()
+    for (i, n) in ["拷贝图片", "保存…", "恢复大小", "关闭贴图"].enumerated() {
+      let it = m.addItem(withTitle: n, action: #selector(performItem(_:)), keyEquivalent: "")
+      it.tag = i
+      it.target = self
+    }
+    menu = m
+    toolTip = "拖动移动 · 滚动缩放 · 右键操作 · 双击关闭"
+    panel.orderFrontRegardless()
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with e: NSEvent) {
+    if e.clickCount > 1 { closePin() } else { panel.performDrag(with: e) }
+  }
+  override func scrollWheel(with e: NSEvent) {
+    resize(panel.frame.width / base.width * exp(e.scrollingDeltaY * 0.01))
+  }
+  func resize(_ factor: CGFloat) {
+    let r = panel.frame
+    let s = panel.screen?.visibleFrame ?? activeScreen().visibleFrame
+    let f = max(0.15, min(factor, s.width / base.width, s.height / base.height))
+    var rect = CGRect(
+      x: r.midX - base.width * f / 2, y: r.midY - base.height * f / 2, width: base.width * f,
+      height: base.height * f)
+    rect.origin.x = max(s.minX, min(rect.minX, s.maxX - rect.width))
+    rect.origin.y = max(s.minY, min(rect.minY, s.maxY - rect.height))
+    panel.setFrame(rect, display: true)
+  }
+  @objc func performItem(_ item: NSMenuItem) {
+    switch item.tag {
+    case 0: _ = deliver(cg, name)
+    case 1: _ = savePNG(cg, name)
+    case 2: resize(1)
+    default: closePin()
+    }
+  }
+  func closePin() {
+    panel.orderOut(nil)
+    panel.contentView = nil
+    controller.pins.removeAll { $0 === self }
+  }
+}

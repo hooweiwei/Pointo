@@ -1,0 +1,16 @@
+.DS_Store
+/build/
+*.app/
+*.dmg
+*.zip
+*.xcuserstate
+xcuserdata/
+.env*
+/DESIGN.md
+/UI/*
+!/UI/PointoIcons/
+!/UI/toolbar-icons.html
+/UI/PointoIcons/*
+!/UI/PointoIcons/Pointo-Mist-v2.icns
+!/UI/PointoIcons/Pointo-Mist-v2.png
+!/UI/PointoIcons/PointoV2Template.svg

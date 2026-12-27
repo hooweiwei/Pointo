@@ -1,0 +1,170 @@
+import Carbon
+import SwiftUI
+
+let globalCommands = ["截图并标注", "标注剪贴板图片", "固定剪贴板图片"]
+let editorCommands = Tool.allCases.map(\.rawValue) + ["识别文字", "翻译", "固定", "快捷指令"]
+let builtins = [
+  "选择": "V", "手绘": "P", "线条": "L", "箭头": "A", "矩形": "R", "椭圆": "O", "文字": "T", "编号": "N", "模糊": "B",
+  "取色": "I", "标尺": "M",
+]
+let codes: [UInt16: String] = [
+  0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V", 11: "B", 12: "Q",
+  13: "W", 14: "E", 15: "R", 16: "Y", 17: "T", 18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5",
+  25: "9", 26: "7", 28: "8", 29: "0", 31: "O", 32: "U", 34: "I", 35: "P", 37: "L", 38: "J", 40: "K",
+  45: "N", 46: "M",
+]
+func chord(_ event: NSEvent) -> String {
+  guard let c = codes[event.keyCode] else { return "" }
+  let f = event.modifierFlags
+  return (f.contains(.control) ? "⌃" : "") + (f.contains(.option) ? "⌥" : "")
+    + (f.contains(.shift) ? "⇧" : "") + (f.contains(.command) ? "⌘" : "") + c
+}
+func modifiers(_ s: String) -> NSEvent.ModifierFlags {
+  var f = NSEvent.ModifierFlags()
+  if s.contains("⌃") { f.insert(.control) }
+  if s.contains("⌥") { f.insert(.option) }
+  if s.contains("⇧") { f.insert(.shift) }
+  if s.contains("⌘") { f.insert(.command) }
+  return f
+}
+final class Preferences: ObservableObject {
+  static let shared = Preferences()
+  @Published var keys: [String: String] = {
+    var keys = defaults.dictionary(forKey: "keys") as? [String: String] ?? builtins
+    if let old = keys.removeValue(forKey: "框选截图"), keys[globalCommands[0]] == nil {
+      keys[globalCommands[0]] = old
+    }
+    return keys
+  }()
+  @Published var recording: String?
+  @Published var warning = ""
+  @Published var failures = Set<String>()
+  @Published var initial = Tool(rawValue: defaults.string(forKey: "initial") ?? "") ?? .arrow {
+    didSet { defaults.set(initial.rawValue, forKey: "initial") }
+  }
+  @Published var remember = !defaults.bool(forKey: "forget") {
+    didSet { defaults.set(!remember, forKey: "forget") }
+  }
+  @Published var native = !defaults.bool(forKey: "mono") {
+    didSet { defaults.set(!native, forKey: "mono") }
+  }
+  @Published var hidden = defaults.bool(forKey: "hidden") {
+    didSet {
+      defaults.set(hidden, forKey: "hidden")
+      controller.status?.isVisible = !hidden
+    }
+  }
+  private var refs: [String: EventHotKeyRef] = [:]
+  private let signature: OSType = 0x504F_494E
+  func install() {
+    var spec = EventTypeSpec(
+      eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(
+      GetEventDispatcherTarget(),
+      { _, event, _ in
+        var id = EventHotKeyID()
+        guard
+          GetEventParameter(
+            event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+            MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr, id.signature == 0x504F_494E,
+          id.id > 0, id.id <= 3
+        else { return OSStatus(eventNotHandledErr) }
+        let index = Int(id.id) - 1
+        DispatchQueue.main.async {
+          let p = Preferences.shared
+          if p.recording != nil {
+            p.warning = "此组合已用于「\(globalCommands[index])」"
+            return
+          }
+          controller.invoke(index)
+        }
+        return noErr
+      }, 1, &spec, nil, nil)
+    for n in globalCommands { if let k = keys[n], !register(n, k) { failures.insert(n) } }
+  }
+  func register(_ n: String, _ key: String) -> Bool {
+    guard let idx = globalCommands.firstIndex(of: n) else { return true }
+    if key.isEmpty {
+      if let ref = refs.removeValue(forKey: n) { UnregisterEventHotKey(ref) }
+      failures.remove(n)
+      return true
+    }
+    guard let code = codes.first(where: { $0.value == String(key.suffix(1)) })?.key else {
+      return false
+    }
+    let f = modifiers(key)
+    var flags = 0
+    if f.contains(.command) { flags |= cmdKey }
+    if f.contains(.option) { flags |= optionKey }
+    if f.contains(.control) { flags |= controlKey }
+    if f.contains(.shift) { flags |= shiftKey }
+    var ref: EventHotKeyRef?
+    guard
+      RegisterEventHotKey(
+        UInt32(code), UInt32(flags), EventHotKeyID(signature: signature, id: UInt32(idx + 1)),
+        GetEventDispatcherTarget(), 0, &ref) == noErr, let ref
+    else { return false }
+    if let previous = refs[n] { UnregisterEventHotKey(previous) }
+    refs[n] = ref
+    failures.remove(n)
+    return true
+  }
+  func set(_ name: String, _ k: String) {
+    if k.isEmpty {
+      _ = register(name, k)
+      keys.removeValue(forKey: name)
+    } else {
+      if globalCommands.contains(name),
+        modifiers(k).intersection([.control, .option, .command]).isEmpty
+      {
+        warning = "全局操作需包含 ⌘、⌥ 或 ⌃"
+        return
+      }
+      if [
+        "⌘C", "⌘S", "⌘Z", "⇧⌘Z", "⌘O", "⌘Q", "⌘W", "⌘V", "⌘X", "⌘A", "⌘H", "⌘M", "⌘N", "⌘T", "⇧⌘3",
+        "⇧⌘4", "⇧⌘5", "⇧⌘6", "⌃⇧⌘3", "⌃⇧⌘4", "⌃⇧⌘5", "⌃⇧⌘6",
+      ].contains(k) {
+        warning = "与系统截屏或常用命令冲突"
+        return
+      }
+      if let other = keys.first(where: { $0.key != name && $0.value == k }) {
+        warning = "已用于「\(other.key)」"
+        return
+      }
+      if keys[name] != k || failures.contains(name) {
+        guard register(name, k) else {
+          warning = "无法注册该组合，旧键位已保留"
+          return
+        }
+      }
+      keys[name] = k
+    }
+    defaults.set(keys, forKey: "keys")
+    recording = nil
+    warning = ""
+  }
+  func reset(_ group: Int) {
+    if group == 0 {
+      for n in globalCommands { set(n, "") }
+    } else {
+      for n in editorCommands { keys.removeValue(forKey: n) }
+      keys.merge(builtins) { _, v in v }
+      defaults.set(keys, forKey: "keys")
+    }
+    recording = nil
+    warning = ""
+  }
+  func record(_ e: NSEvent, _ n: String) {
+    if e.keyCode == 53 {
+      recording = nil
+      warning = ""
+      return
+    }
+    if [51, 117].contains(e.keyCode) {
+      set(n, "")
+      return
+    }
+    let k = chord(e)
+    if k.isEmpty { warning = "请使用字母或数字" } else { set(n, k) }
+  }
+}
