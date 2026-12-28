@@ -58,6 +58,8 @@ final class Canvas: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func draw(_ dirtyRect: NSRect) {
     guard let o = owner, let ctx = NSGraphicsContext.current?.cgContext else { return }
+    NSColor.windowBackgroundColor.setFill()
+    dirtyRect.fill()
     ctx.saveGState()
     ctx.scaleBy(x: o.scale, y: o.scale)
     o.renderer.paint(
@@ -109,6 +111,16 @@ final class Canvas: NSView {
   override func mouseUp(with e: NSEvent) { owner?.endDrag() }
   override func keyDown(with e: NSEvent) { if owner?.handle(e) != true { super.keyDown(with: e) } }
 }
+private struct ColorPreview: View {
+  let rgb: RGB
+  var body: some View {
+    HStack {
+      Circle().fill(Color(nsColor: rgb.color)).frame(width: 14, height: 14)
+      Text(rgb.hex).bold()
+    }.padding(7).background(Color(white: 0.13)).clipShape(RoundedRectangle(cornerRadius: 8))
+  }
+}
+
 final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   let renderer: Renderer, canvas = Canvas()
   let window: KeyWindow
@@ -134,6 +146,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   var start: CGPoint = .zero, before: Sheet?, handleIndex: Int?
   var typing: InlineText?
   var sampled: RGB?, format = "HEX", pixels: CGImage?
+  private var sampleRect = CGRect.zero
   var styles: [String: Style] = [:], ink = palette[0]
   var ocr = TextService()
   var refreshQueued = false
@@ -192,8 +205,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     canvas.frame = CGRect(
       x: margin, y: margin, width: size.width * scale, height: size.height * scale)
     canvas.owner = self
-    canvas.wantsLayer = true
-    canvas.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    // Share one backing surface for the image and the eight outline handles.
+    container.wantsLayer = true
+    container.canDrawSubviewsIntoLayer = true
     container.addSubview(canvas)
     container.addSubview(ScreenshotOutline(frame: canvas.frame.insetBy(dx: -margin, dy: -margin)))
     for p in [paletteWindow, loupe, dimensions] {
@@ -315,8 +329,21 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     refresh()
   }
   func sample(_ p: CGPoint, lock: Bool) {
-    if pixels == nil { pixels = renderer.output(sheet.marks) }
-    guard let bitmap = pixels, let rgb = sampleRGB(bitmap, x: Int(p.x), y: Int(p.y)) else {
+    let x = min(max(0, Int(p.x)), renderer.image.width - 1)
+    let y = min(max(0, Int(p.y)), renderer.image.height - 1)
+    if pixels == nil || !sampleRect.contains(CGPoint(x: x, y: y)) {
+      if sheet.marks.isEmpty {
+        sampleRect = renderer.bounds
+        pixels = renderer.image
+      } else {
+        sampleRect = CGRect(x: x - 64, y: y - 64, width: 128, height: 128).intersection(
+          renderer.bounds)
+        pixels = renderer.composite(sheet.marks, in: sampleRect)
+      }
+    }
+    guard let bitmap = pixels,
+      let rgb = sampleRGB(bitmap, x: x - Int(sampleRect.minX), y: y - Int(sampleRect.minY))
+    else {
       loupe.orderOut(nil)
       if lock { notice("该像素透明") }
       return
@@ -327,12 +354,14 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       refresh()
       return
     }
-    let view = NSHostingView(
-      rootView: HStack {
-        Circle().fill(Color(nsColor: rgb.color)).frame(width: 14, height: 14)
-        Text(rgb.hex).bold()
-      }.padding(7).background(Color(white: 0.13)).clipShape(RoundedRectangle(cornerRadius: 8)))
-    loupe.contentView = view
+    let view: NSHostingView<ColorPreview>
+    if let current = loupe.contentView as? NSHostingView<ColorPreview> {
+      view = current
+      if current.rootView.rgb.hex != rgb.hex { current.rootView = ColorPreview(rgb: rgb) }
+    } else {
+      view = NSHostingView(rootView: ColorPreview(rgb: rgb))
+      loupe.contentView = view
+    }
     let location = NSEvent.mouseLocation
     let size = view.fittingSize
     loupe.setFrame(
@@ -340,7 +369,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         x: min(screenRect.maxX - size.width, location.x + 15),
         y: min(screenRect.maxY - size.height, location.y + 15), width: size.width,
         height: size.height), display: true)
-    loupe.orderFrontRegardless()
+    if !loupe.isVisible { loupe.orderFrontRegardless() }
   }
   func down(_ p: CGPoint, double: Bool) {
     if before != nil { endDrag() }
@@ -400,7 +429,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       } else {
         m.move(p.x - start.x, p.y - start.y, in: renderer.bounds)
       }
-      sheet.marks[i] = m
+      history.sheet.marks[i] = m
     } else {
       let i = sheet.marks.count - 1
       var q = p
@@ -418,10 +447,12 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
           q = start.offset(dx < 0 ? -d : d, dy < 0 ? -d : d)
         }
       }
-      if tool == .pen { sheet.marks[i].points.append(q) }
-      sheet.marks[i].b = q
+      if tool == .pen { history.sheet.marks[i].points.append(q) }
+      history.sheet.marks[i].b = q
     }
-    changed()
+    // Dragging changes geometry without changing the toolbar layout.
+    if !ocr.original.isEmpty || ocr.panel != nil { ocr.invalidate() }
+    canvas.needsDisplay = true
   }
   func endDrag() {
     guard let old = before else { return }

@@ -131,6 +131,28 @@ func runChecks() {
   e.choose(.picker)
   e.sample(CGPoint(x: 125, y: 200), lock: true)
   check(e.sampled != nil, "picker")
+  let blurred = e.output()!
+  for (x, y) in [(59, 50), (120, 190), (959, 519), (125, 80), (10, 10), (0, 519)] {
+    e.sample(CGPoint(x: x, y: y), lock: true)
+    check(e.sampled?.hex == pixel(blurred, x, y).hex, "picker matches export at \(x),\(y)")
+  }
+  check(e.pixels!.width <= 128 && e.pixels!.height <= 128, "bounded picker")
+  check(e.renderer.blurBytes > 0 && e.renderer.blurBytes < 150 * 160 * 8, "local blur cache")
+  let renderer = Renderer(original)
+  for i in 0..<12 {
+    autoreleasepool {
+      let mark = Mark(
+        tool: .blur, style: Style(strength: i % 3 + 1), a: CGPoint(x: i, y: 0),
+        b: CGPoint(x: 900, y: 500))
+      check(renderer.output([mark]) != nil && renderer.blurBytes <= 8 * 1024 * 1024, "blur budget")
+    }
+  }
+  _ = renderer.output([Mark(tool: .arrow, style: Style(), a: .zero, b: CGPoint(x: 15, y: 15))])
+  check(renderer.blurBytes == 0, "unused blur patches discarded")
+  e.sample(CGPoint(x: 10, y: 20), lock: false)
+  let preview = e.loupe.contentView
+  e.sample(CGPoint(x: 800, y: 300), lock: false)
+  check(preview === e.loupe.contentView && e.loupe.isVisible, "picker reuses preview")
   e.choose(.number)
   pump()
   capture(e.hosting!, "number")
@@ -237,6 +259,11 @@ func runChecks() {
         "tab corner click and fixed window top")
     }
   }
+  controller.prefsWindow?.close()
+  check(controller.prefsWindow == nil, "closed preferences released")
+  controller.settings(.style)
+  pump()
+  check(findPopup(controller.prefsWindow!.contentView!) != nil, "preferences reopen")
   controller.prefsWindow?.close()
   e.testPasteboard = pb
   let count = pb.changeCount

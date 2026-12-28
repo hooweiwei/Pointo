@@ -27,7 +27,14 @@ func readImage(_ url: URL) -> CGImage? {
     ] as CFDictionary)
 }
 func png(_ image: CGImage) -> Data? {
-  NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+  let data = NSMutableData()
+  guard
+    let destination = CGImageDestinationCreateWithData(
+      data, UTType.png.identifier as CFString, 1, nil)
+  else { return nil }
+  CGImageDestinationAddImage(destination, image, nil)
+  guard CGImageDestinationFinalize(destination) else { return nil }
+  return Data(referencing: data)
 }
 func copyString(_ s: String) {
   let pb = NSPasteboard.general

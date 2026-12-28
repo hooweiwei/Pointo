@@ -139,6 +139,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     return false
   }
   func windowWillClose(_ notification: Notification) {
+    if let window = notification.object as? NSWindow, window === prefsWindow {
+      window.delegate = nil
+      window.contentView = nil
+      prefsWindow = nil
+    }
     prefs.recording = nil
     editor?.refresh()
   }

@@ -1,0 +1,10 @@
+#!/bin/zsh
+set -eu
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" -D CHECKS Sources/*.swift Tests/Benchmark.swift -o "$work/PointoBench"
+for mode in "${@:-normal}"; do
+  echo "$mode"
+  TMPDIR="$work/" "$work/PointoBench" "$mode"
+done

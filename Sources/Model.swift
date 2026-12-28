@@ -289,27 +289,64 @@ final class Renderer {
   let image: CGImage
   let bounds: CGRect
   private lazy var context = CIContext(options: [.cacheIntermediates: false])
-  private var cachedBlur: [Int: CGImage] = [:]
+  private struct Patch {
+    let rect: CGRect
+    let strength: Int
+    let image: CGImage
+    var cost: Int { image.bytesPerRow * image.height }
+  }
+  private var patches: [Patch] = []
+  private(set) var blurBytes = 0
+
+  private func blurred(_ rect: CGRect, strength: Int) -> CGImage? {
+    if let cached = patches.first(where: { $0.rect == rect && $0.strength == strength }) {
+      return cached.image
+    }
+    let sigma = CGFloat(6 * strength)
+    // Keep surrounding pixels for the Gaussian kernel, including at display edges.
+    let input = rect.insetBy(dx: -4 * sigma, dy: -4 * sigma).intersection(bounds)
+    guard let crop = image.cropping(to: input) else { return nil }
+    let filter = CIImage(cgImage: crop).clampedToExtent().applyingGaussianBlur(sigma: Double(sigma))
+    let output = CGRect(
+      x: rect.minX - input.minX, y: input.maxY - rect.maxY, width: rect.width, height: rect.height)
+    guard let result = context.createCGImage(filter, from: output) else { return nil }
+    let patch = Patch(rect: rect, strength: strength, image: result)
+    let budget = 8 * 1024 * 1024
+    if patch.cost <= budget {
+      while blurBytes + patch.cost > budget || patches.count >= 32 {
+        blurBytes -= patches.removeFirst().cost
+      }
+      patches.append(patch)
+      blurBytes += patch.cost
+    }
+    return result
+  }
   init(_ image: CGImage) {
     self.image = image
     bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
   }
   func paint(_ marks: [Mark]) {
-    NSImage(cgImage: image, size: bounds.size).draw(
-      in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+    guard let cg = NSGraphicsContext.current?.cgContext else { return }
+    func draw(_ bitmap: CGImage, in rect: CGRect) {
+      cg.saveGState()
+      cg.translateBy(x: rect.minX, y: rect.maxY)
+      cg.scaleBy(x: 1, y: -1)
+      cg.draw(bitmap, in: CGRect(origin: .zero, size: rect.size), byTiling: false)
+      cg.restoreGState()
+    }
+    if !patches.isEmpty && !marks.contains(where: { $0.tool == .blur }) {
+      patches.removeAll()
+      blurBytes = 0
+    }
+    draw(image, in: bounds)
     for m in marks where m.tool == .blur {
-      let s = m.style.strength
-      if cachedBlur[s] == nil {
-        let source = CIImage(cgImage: image)
-        let blurred = source.clampedToExtent().applyingGaussianBlur(sigma: Double(6 * s))
-        if image.width * image.height > 12_000_000 { cachedBlur.removeAll() }
-        cachedBlur[s] = context.createCGImage(blurred, from: source.extent)
-      }
+      let rect = m.box.integral.intersection(bounds)
+      guard !rect.isEmpty, rect.intersects(cg.boundingBoxOfClipPath) else { continue }
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(rect: m.box).addClip()
-      if let blur = cachedBlur[s] {
-        NSImage(cgImage: blur, size: bounds.size).draw(
-          in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+      if let blur = blurred(rect, strength: m.style.strength) {
+        cg.setBlendMode(.copy)
+        draw(blur, in: rect)
       } else {
         NSColor.black.setFill()
         m.box.fill()
@@ -320,13 +357,18 @@ final class Renderer {
   }
   func output(_ marks: [Mark]) -> CGImage? {
     if marks.isEmpty { return image }
+    return composite(marks, in: bounds)
+  }
+
+  func composite(_ marks: [Mark], in rect: CGRect) -> CGImage? {
     guard
       let c = CGContext(
-        data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+        data: nil, width: Int(rect.width), height: Int(rect.height), bitsPerComponent: 8,
+        bytesPerRow: 0,
         space: CGColorSpace(name: CGColorSpace.sRGB)!,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     else { return nil }
-    c.translateBy(x: 0, y: bounds.height)
+    c.translateBy(x: -rect.minX, y: rect.maxY)
     c.scaleBy(x: 1, y: -1)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
