@@ -62,8 +62,8 @@ final class Preferences: ObservableObject {
       if !allowRecovery { RecentEdit.shared.clear() }
     }
   }
-  @Published var naming = Naming(rawValue: defaults.string(forKey: "naming") ?? "") ?? .standard {
-    didSet { defaults.set(naming.rawValue, forKey: "naming") }
+  @Published var naming = Naming.load(from: defaults) {
+    didSet { naming.save(to: defaults) }
   }
   @Published var autoRepeat = defaults.bool(forKey: "autoRepeat") {
     didSet { defaults.set(autoRepeat, forKey: "autoRepeat") }

@@ -1,6 +1,31 @@
 import AppKit
 import ScreenCaptureKit
 
+// Keep Pointo overlays out of captures, but allow the visible settings window.
+enum CaptureWindows {
+  static var settingsID: CGWindowID? {
+    guard let window = controller.prefsWindow, window.isVisible else { return nil }
+    return CGWindowID(exactly: window.windowNumber)
+  }
+
+  static func includes(_ id: CGWindowID, owner: pid_t?) -> Bool {
+    owner != getpid() || id == settingsID
+  }
+
+  static func filter(_ display: SCDisplay, content: SCShareableContent, scrolling: Bool = false)
+    throws -> SCContentFilter
+  {
+    // A single capture may have no Pointo windows. Scrolling always has its control panel.
+    let own = content.applications.filter { $0.processID == getpid() }
+    if scrolling && own.isEmpty {
+      throw Failure("无法排除 Pointo 窗口，请重新框选。")
+    }
+    let id = settingsID
+    let settings = content.windows.filter { $0.windowID == id }
+    return SCContentFilter(display: display, excludingApplications: own, exceptingWindows: settings)
+  }
+}
+
 struct SnapWindow {
   let id: CGWindowID
   let frame: CGRect
@@ -12,10 +37,11 @@ struct SnapWindow {
     else { return [] }
     // Quartz gives front-to-back order and top-left global coordinates.
     return list.compactMap { entry in
-      guard let pid = entry[kCGWindowOwnerPID as String] as? Int32, pid != getpid(),
+      guard let pid = entry[kCGWindowOwnerPID as String] as? Int32,
         entry[kCGWindowLayer as String] as? Int == 0,
         (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
         let id = entry[kCGWindowNumber as String] as? CGWindowID,
+        CaptureWindows.includes(id, owner: pid),
         let dict = entry[kCGWindowBounds as String] as? NSDictionary,
         let rect = CGRect(dictionaryRepresentation: dict),
         rect.width >= 4, rect.height >= 4, rect.intersects(display)
@@ -327,16 +353,15 @@ extension AppController {
           guard let display = content.displays.first(where: { $0.displayID == id }) else {
             throw Failure("找不到当前显示器")
           }
-          let omitted = content.applications.filter { $0.processID == getpid() }
-          filter = SCContentFilter(
-            display: display, excludingApplications: omitted, exceptingWindows: [])
+          filter = try CaptureWindows.filter(display, content: content)
           region = rect
           cfg.sourceRect = rect
           scale = screen.backingScaleFactor
         case .window(let candidate):
           guard
             let window = content.windows.first(where: {
-              $0.windowID == candidate.id && $0.owningApplication?.processID != getpid()
+              $0.windowID == candidate.id
+                && CaptureWindows.includes(candidate.id, owner: $0.owningApplication?.processID)
             })
           else {
             throw Failure("窗口已关闭或无法截取，请重新选择或拖动框选。")
@@ -349,10 +374,11 @@ extension AppController {
         }
         cfg.width = max(1, Int((region.width * scale).rounded()))
         cfg.height = max(1, Int((region.height * scale).rounded()))
-        let name = prefs.naming.captureName(
+        let generateName = prefs.naming.captureName(
           date, target: target, display: CGDisplayBounds(id), content: content)
         let image = try await SCScreenshotManager.captureImage(
           contentFilter: filter, configuration: cfg)
+        let name = generateName()
         let anchor = CGRect(
           x: screen.frame.minX + region.minX, y: screen.frame.maxY - region.maxY,
           width: region.width, height: region.height)

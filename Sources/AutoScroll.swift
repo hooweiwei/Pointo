@@ -39,8 +39,10 @@ struct ScrollTarget {
         CGRect(dictionaryRepresentation: bounds)?.contains(point) == true,
         (item[kCGWindowAlpha as String] as? Double ?? 1) > 0
       else { continue }
-      if item[kCGWindowOwnerPID as String] as? Int32 == getpid() { continue }
-      return item[kCGWindowNumber as String] as? CGWindowID
+      guard let id = item[kCGWindowNumber as String] as? CGWindowID,
+        CaptureWindows.includes(id, owner: item[kCGWindowOwnerPID as String] as? Int32)
+      else { continue }
+      return id
     }
     return nil
   }

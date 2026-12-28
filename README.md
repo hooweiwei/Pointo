@@ -3,7 +3,7 @@
   <h1>Pointo</h1>
   <p><strong>不重造 macOS 已有的截图，只补齐它缺少的标注。</strong></p>
   <p>macOS 自带的截图已经很好用，但截图之后的标注需求，不该逼你常驻一个完整的截图软件。<br>Pointo 不重造截图、OCR 和翻译能力，它只是一个常驻菜单栏的轻量标注工具。</p>
-  <p>macOS 14+ · Apple Silicon 与 Intel · Swift 原生菜单栏应用 · DMG 约 4 MiB</p>
+  <p>macOS 14+ · Apple Silicon 与 Intel · Swift 原生菜单栏应用 · DMG 约 5 MiB</p>
   <p><a href="https://github.com/hooweiwei/Pointo/releases/latest">下载安装包</a> · <a href="#为什么做-pointo">为什么做 Pointo</a> · <a href="#轻量不是少做功能">轻量实测</a></p>
 </div>
 
@@ -37,7 +37,7 @@
 | 隐去内容 | 点「一键隐私遮挡」，在本机找出人脸、条码、邮箱和长号码，生成可编辑的实色遮挡。可能有遗漏，请核对图片和文件名。也可手动模糊或打马赛克。 |
 | 裁剪和导出 | 拖动八个节点裁剪，双击边框恢复范围。拖出尺寸标签，即可把标注图存到 Finder。 |
 
-在画布上按 **回车** 或点击拷贝按钮，拷贝成功后窗口自动关闭。**⌘C** 拷贝后保留窗口，**⌘S** 按裁剪范围另存原分辨率 PNG，**Esc** 取消或关闭。默认文件名形如 `Screenshot 2026-12-27 at 21.30.00.png`，粘贴时是否保留文件名取决于目标应用。
+在画布上按 **回车** 或点击拷贝按钮，拷贝成功后窗口自动关闭。**⌘C** 拷贝后保留窗口，**⌘S** 按裁剪范围另存原分辨率 PNG，**Esc** 取消或关闭。默认文件名形如 `Screenshot_20260628_143025.png`，可在「标注与保存」中[自定义命名模板](Docs/capture-workflow.md#文件命名)，粘贴时是否保留文件名取决于目标应用。
 
 ## OCR 和翻译，还是交给 macOS
 
@@ -72,14 +72,40 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.3.0（Build 7） | 下载大小 |
+| Mac 机型 | Pointo 1.4.0（Build 8） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.3.0/Pointo-1.3.0-macOS-arm64.dmg) | 约 3.9 MiB |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.3.0/Pointo-1.3.0-macOS-x86_64.dmg) | 约 4.0 MiB |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.0/Pointo-1.4.0-macOS-arm64.dmg)（5.2 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.0/Pointo-1.4.0-macOS-arm64.zip)（2.2 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.0/Pointo-1.4.0-macOS-x86_64.dmg)（5.2 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.0/Pointo-1.4.0-macOS-x86_64.zip)（2.2 MiB） |
 
-在  →「关于本机」查看芯片型号。打开 DMG，把 Pointo 拖进「应用程序」，推出安装盘，再从「应用程序」打开。Pointo 常驻菜单栏，隐藏图标后重新打开应用即可进入设置。
+在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
-> **签名说明**　本版使用本地临时签名，尚未使用 Developer ID 签名或经 Apple 公证。macOS 可能阻止首次打开。请确认来源并核对发布页的 SHA-256 校验文件，也可以[从源码构建](#从源码构建)。升级或混用多个副本可能需要重新授权。
+### 首次打开时遇到拦截
+
+本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
+
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.4.0)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+
+**方法一　通过系统设置打开（推荐）**
+
+打开「系统设置 → 隐私与安全性」，向下滚动至「安全性」，找到被拦截的 Pointo，点「仍要打开」，输入密码或使用 Touch ID 验证，再点「打开」。参见 [Apple 关于安全打开 App 的说明](https://support.apple.com/zh-cn/102445)。
+
+**方法二　使用终端（没有「仍要打开」或仍被拦截时）**
+
+确认来源和校验值后，在「终端」执行以下命令。它仅移除已安装的 Pointo 的隔离标记，不改变 SIP 或全局 Gatekeeper 设置。
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Pointo.app
+```
+
+仅在提示权限不足时使用下方命令。输入管理员密码时终端不显示字符，属正常现象。执行后从「应用程序」重新打开 Pointo。
+
+```sh
+sudo xattr -dr com.apple.quarantine /Applications/Pointo.app
+```
+
+### 开始使用
+
+Pointo 常驻菜单栏，隐藏图标后重新打开应用即可进入设置。升级或混用多个副本可能需要重新授权。
 
 **任选一种方式开始。**
 
@@ -118,4 +144,8 @@ PATH="$PWD/build/dmg-env/bin:$PATH" ./Packaging/package.sh
 
 ## 致谢
 
-由 **weiwei** 开发。浮动工具栏使用 [Hugeicons Free](Resources/Hugeicons/README.md) 和 Pointo 自有图标。应用还包含 [Tabler Icons](Resources/Tabler/LICENSE) 和 [Kubai Icons](Resources/Kubai/LICENSE) 资源。特别感谢 macshot 带来的交互灵感。
+由 **hooweiwei** 开发。浮动工具栏使用 [Hugeicons Free](Resources/Hugeicons/README.md) 和 Pointo 自有图标。应用还包含 [Tabler Icons](Resources/Tabler/LICENSE) 和 [Kubai Icons](Resources/Kubai/LICENSE) 资源。特别感谢 macshot 带来的交互灵感。
+
+## 开源许可
+
+Pointo 以 [GNU General Public License v3.0](LICENSE) 开源。你可以自由使用、修改和分发；分发修改后的版本时，需同样以 GPL-3.0 公开源代码并保留许可声明。

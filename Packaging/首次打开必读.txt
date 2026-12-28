@@ -1,0 +1,19 @@
+安装 Pointo
+将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。请勿直接在 DMG 内运行。
+
+首次打开时遇到拦截
+本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。
+网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。
+您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
+这类提示可能由签名限制引起。请确认下载自 Pointo 官方 GitHub 发布页，并核对 SHA-256。
+若校验不符或系统明确提示恶意软件，请停止安装。
+
+方法一　系统设置（推荐）
+打开「系统设置 → 隐私与安全性」，向下滚动至「安全性」，找到 Pointo，点击「仍要打开」。
+输入密码或使用 Touch ID 验证，再点「打开」。
+
+方法二　终端（没有「仍要打开」或仍被拦截时）
+仅移除已安装的 Pointo 的隔离标记，不改变 SIP 或全局 Gatekeeper 设置。在「终端」执行
+xattr -dr com.apple.quarantine /Applications/Pointo.app
+仅在提示权限不足时执行下一行。输入管理员密码时终端不显示字符，属正常现象。
+sudo xattr -dr com.apple.quarantine /Applications/Pointo.app

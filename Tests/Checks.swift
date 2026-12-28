@@ -524,17 +524,61 @@ func runChecks() {
   check(worker.panel == nil && worker.original.isEmpty, "editing invalidates OCR")
   pump()
   check(worker.panel == nil, "stale OCR completion dropped")
-  let date = Date(timeIntervalSince1970: 1720000000.125)
-  let title = Naming.title.filename(date, app: "Safari", title: "  订单 / 详情:页面\n")
-  check(title.hasSuffix(" - Safari - 订单 详情 页面.png") && !title.contains("/"), "safe window title")
+  let date = Calendar(identifier: .gregorian).date(
+    from: DateComponents(
+      year: 2026, month: 6, day: 28, hour: 14, minute: 30, second: 25))!
+  let standard = "Screenshot_20260628_143025.png"
+  check(makeName(date) == standard, "default screenshot template")
+  let rule = Naming(template: "{app}-{title}-{number}")
+  let title = rule.filename(date, app: "微信", title: "聊天窗口", number: 1)
+  check(title == "微信-聊天窗口-001.png", "custom screenshot template")
   check(
-    Naming.standard.filename(date, app: "A", title: "B") == makeName(date)
-      && Naming.title.filename(date, app: nil, title: "private") == makeName(date)
-      && Naming.title.filename(date, app: "Safari", title: nil).hasSuffix(" - Safari.png"),
-    "naming fallbacks")
+    rule.filename(date, app: nil, title: nil, number: 2) == "app-title-002.png"
+      && rule.filename(date, app: "微信", title: "", number: 3) == "微信-title-003.png"
+      && rule.filename(date, app: " ? ", title: "  /  ", number: 4) == "app-title-004.png",
+    "missing or empty metadata uses variable names")
   check(
-    Naming.title.filename(date, app: "App", title: String(repeating: "图", count: 400)).utf8.count
-      < 240, "UTF-8 title length")
+    rule.filename(date, app: "  A/B ", title: " .订单:详情\n", number: 1000) == "A_B-订单_详情-1000.png",
+    "safe window title and four digit number")
+  check(
+    rule.filename(date, app: "App", title: String(repeating: "图", count: 400), number: 9).utf8.count
+      < 240,
+    "UTF-8 title length")
+  check(
+    Naming(template: "{app}_{Screenshot}_{title}", prefix: "").filename(
+      date, app: "A", title: "B", number: 1) == "A_B.png",
+    "empty prefix drops adjacent separator")
+  check(
+    Naming(template: "{Screenshot}-固定-{unknown}-{title}", prefix: "记录").filename(
+      date, app: nil, title: "{number}", number: 5)
+      == "记录-固定-{unknown}-{number}.png",
+    "editable prefix, literal unknown token, no recursive expansion")
+  check(
+    Naming(template: #"__a\b/c:d*e?f"g<h>i|j--"#).filename(date, app: nil, title: nil, number: 1)
+      == "a_b_c_d_e_f_g_h_i_j.png", "all forbidden characters and outer separators")
+  for value in ["", " \n", "..__/?:-*"] {
+    check(
+      Naming(template: value).filename(date, app: nil, title: nil, number: 1) == standard,
+      "invalid template uses default")
+  }
+  let suite = "PointoNamingTest-" + UUID().uuidString
+  let store = UserDefaults(suiteName: suite)!
+  defer { store.removePersistentDomain(forName: suite) }
+  store.set("时间 + 应用 + 标题", forKey: "naming")
+  check(
+    Naming.load(from: store).template == "{date}_{time}_{app}_{title}",
+    "migrate explicit metadata mode")
+  let numbered = Naming(template: "{number}_{number}", prefix: "Review")
+  numbered.save(to: store)
+  _ = numbered.filename(date, app: nil, title: nil, number: 1)
+  _ = Naming().next(date, store: store)
+  check(
+    store.object(forKey: Naming.numberKey) == nil,
+    "preview and unnumbered captures do not advance sequence")
+  check(
+    numbered.next(date, store: store) == "001_001.png" && Naming.load(from: store) == numbered
+      && Naming.load(from: store).next(date, store: store) == "002_002.png",
+    "allocate one persisted number per screenshot")
   let area = RepeatArea(
     display: "test", size: CGSize(width: 1440, height: 900), scale: 2,
     rect: CGRect(x: 30, y: 50, width: 480, height: 260))
@@ -550,8 +594,19 @@ func runChecks() {
     defer { try? FileManager.default.removeItem(at: dir) }
     let first = try writeUniquePNG(original, name: title, directory: dir)
     let second = try writeUniquePNG(hidden, name: title, directory: dir)
+    let third = try writeUniquePNG(original, name: title, directory: dir)
     check(
-      first != second && second.lastPathComponent.hasSuffix(" (2).png")
+      third.lastPathComponent == "微信-聊天窗口-001_002.png",
+      "collision suffix distinct from template number")
+    let panel = NSSavePanel()
+    panel.directoryURL = dir
+    check(
+      PNGSaveDelegate().panel(
+        panel, userEnteredFilename: String(title.dropLast(4)), confirmed: true)
+        == "微信-聊天窗口-001_003.png",
+      "manual save avoids overwrite before extension is appended")
+    check(
+      first != second && second.lastPathComponent == "微信-聊天窗口-001_001.png"
         && pixel(readImage(first)!, 200, 70).hex == pixel(original, 200, 70).hex
         && pixel(readImage(second)!, 200, 70).hex == "#333333", "one-key save never overwrites")
   } catch { check(false, "save failure \(error)") }
@@ -636,6 +691,13 @@ func runChecks() {
   pref.set("箭头", "K")
   pref.set("矩形", "K")
   check(pref.keys["箭头"] == "K" && pref.keys["矩形"] == "R" && !pref.warning.isEmpty, "key collision")
+  pref.recording = "箭头"
+  let deleteKey = NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: [],
+    timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+    isARepeat: false, keyCode: 51)!
+  pref.record(deleteKey, "箭头")
+  check(pref.keys["箭头"] == nil && pref.recording == nil, "Delete clears recorded shortcut")
   pref.reset(1)
   check(
     Flows.parse("Test (0f107330-7a4b-4ef8-841e-abcc8540d551)").first?.name == "Test",
@@ -849,27 +911,86 @@ func runChecks() {
     NSApp.applicationIconImage = icon
   }
   Flows.shared.items = [Flow(id: UUID().uuidString, name: "转换图像")]
+  let workArea = CGRect(x: -1500, y: 36, width: 1471, height: 923)
+  for (a, b) in [(123, 124), (125, 126)] {
+    let first = SettingsWindow.halfFrame(UInt16(a), in: workArea)!
+    let second = SettingsWindow.halfFrame(UInt16(b), in: workArea)!
+    check(
+      first.union(second) == workArea && !first.intersects(second),
+      "half frames cover odd-sized display without overlap")
+  }
+  check(SettingsWindow.halfFrame(0, in: workArea) == nil, "unrelated keys pass through")
   for page in Page.allCases {
+    check(
+      NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil) != nil,
+      "sidebar symbol " + page.rawValue)
     controller.settings(page)
     pump()
     print(page.rawValue, controller.prefsWindow!.frame)
     let w = controller.prefsWindow!
-    check(w.frame.size == CGSize(width: 580, height: 520), "fit " + page.rawValue)
+    check(w.frame.size == CGSize(width: 840, height: 720), "fit " + page.rawValue)
+    w.appearance = NSAppearance(named: .aqua)
+    pump()
     capture(w.contentView!, page.rawValue)
     if ProcessInfo.processInfo.environment["POINTO_CHECK_DIR"] != nil {
       w.appearance = NSAppearance(named: .darkAqua)
       pump()
       capture(w.contentView!, page.rawValue + "-dark")
-      w.appearance = nil
+    }
+    w.appearance = nil
+    pump()
+    if page == .keys {
+      func scrollArea(_ view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, scroll.frame.width > 228 { return scroll }
+        return view.subviews.lazy.compactMap(scrollArea).first
+      }
+      guard let scroll = scrollArea(w.contentView!), let document = scroll.documentView else {
+        check(false, "missing shortcuts scroll area")
+        return
+      }
+      let viewport = scroll.convert(scroll.bounds, to: w.contentView!)
+      check(
+        viewport.minX == 228 && viewport.size == CGSize(width: 612, height: 720)
+          && scroll.contentInsets.top == SettingsWindow.headerHeight,
+        "fixed sidebar and full-height scrolling detail under header")
+      check(document.frame.height > 2 * viewport.height, "continuous shortcuts list")
+      scroll.contentView.scroll(to: CGPoint(x: 0, y: 500))
+      pump()
+      capture(w.contentView!, "editor-keys")
+      scroll.contentView.scroll(to: CGPoint(x: 0, y: document.frame.height - viewport.height))
+      pump()
+      check(scroll.contentView.bounds.minY > viewport.height, "scroll to read-only reference")
+      capture(w.contentView!, "reference-keys")
+      let original = w.frame
+      for size in [w.minSize, CGSize(width: 940, height: 720)] {
+        w.setFrame(CGRect(origin: original.origin, size: size), display: true)
+        pump()
+        let area = scroll.convert(scroll.bounds, to: w.contentView!)
+        check(
+          w.frame.size == size && w.minSize.width == 600 && w.minSize.height >= 346,
+          "preferences minimum size")
+        check(
+          area.minX == 228 && area.height == size.height && area.width == size.width - 228
+            && document.frame.width <= scroll.contentSize.width,
+          "resizing keeps sidebar fixed without horizontal overflow")
+        capture(w.contentView!, "resize-\(Int(size.width))")
+      }
+      w.setFrame(original, display: true)
       pump()
     }
     if [.flows, .style].contains(page) {
       let popups = allPopups(w.contentView!)
-      check(
-        popups.count == (page == .style ? 3 : 1)
-          && popups.allSatisfy { $0.frame.width >= 177 && $0.frame.width <= 179 },
-        "aligned controls " + page.rawValue)
-      if page == .style {
+      if page == .flows {
+        check(
+          popups.count == 1 && popups[0].pullsDown
+            && abs(popups[0].frame.width - popups[0].attributedTitle.size().width - 38) <= 1,
+          "compact add shortcut menu")
+      } else {
+        check(
+          popups.count == 2
+            && popups.allSatisfy {
+              $0.alignment == .right && abs($0.frame.width - 178) <= 1
+            }, "right aligned annotation and save selections")
         let edges = popups.map { $0.convert($0.bounds, to: w.contentView!).maxX }
         check(edges.max()! - edges.min()! < 1, "aligned popup edges")
       }
@@ -877,7 +998,9 @@ func runChecks() {
     if page == .language {
       let menu = findPopup(w.contentView!)!
       check(
-        abs(menu.frame.width - 115) <= 1, "compact recognition menu matches system settings button")
+        menu.alignment == .right && abs(menu.frame.width - 140) <= 1,
+        "right aligned recognition menu"
+      )
       check(menu.itemTitles == RecognitionMode.allCases.map(\.rawValue), "language menu")
       for mode in RecognitionMode.allCases.reversed() {
         menu.selectItem(withTitle: mode.rawValue)
@@ -894,13 +1017,45 @@ func runChecks() {
         check(false, "missing popup")
         return
       }
+      func template(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.placeholderString == Naming.defaultTemplate {
+          return field
+        }
+        return view.subviews.lazy.compactMap(template).first
+      }
+      if let field = template(w.contentView!) {
+        w.makeFirstResponder(field)
+        guard let editor = field.currentEditor() as? NSTextView else {
+          check(false, "template editing")
+          return
+        }
+        editor.insertText(
+          "test-{date}", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        pump()
+        check(
+          field.currentEditor() == nil && pref.naming.template == "test-{date}",
+          "return saves and ends template editing")
+        w.makeFirstResponder(field)
+        check(field.currentEditor() != nil, "refocus template")
+        let blank = NSEvent.mouseEvent(
+          with: .leftMouseDown, location: NSPoint(x: 500, y: 666), modifierFlags: [], timestamp: 0,
+          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        w.sendEvent(blank)
+        pump()
+        check(
+          field.currentEditor() == nil && pref.naming.template == "test-{date}",
+          "blank click ends template editing")
+      } else {
+        check(false, "missing template field")
+      }
       check(popup.itemTitles == Tool.allCases.map(\.rawValue), "all default tools")
-      pref.naming = .title
+      pref.naming = rule
       pref.autoRepeat = true
       pref.repeatFolder = URL(fileURLWithPath: "/Users/Shared/Pointo")
       pump()
       capture(w.contentView!, "repeat")
-      pref.naming = .standard
+      pref.naming = Naming()
       pref.autoRepeat = false
       pref.repeatFolder = nil
       for tool in Tool.allCases {
@@ -915,21 +1070,45 @@ func runChecks() {
     if page == .general {
       let top = w.frame.maxY
       let oldHeight = w.frame.height
-      let point = NSPoint(x: 249, y: w.frame.height - 42)
-      func click(_ type: NSEvent.EventType) -> NSEvent {
-        NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
-          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      func outline(_ view: NSView) -> NSOutlineView? {
+        if let list = view as? NSOutlineView { return list }
+        return view.subviews.lazy.compactMap(outline).first
       }
-      let down = click(.leftMouseDown)
-      NSApp.sendEvent(down)
-      NSApp.sendEvent(click(.leftMouseUp))
+      guard let sidebar = outline(w.contentView!) else {
+        check(false, "missing sidebar")
+        return
+      }
+      check(
+        w.level == .normal && w.styleMask.contains(.resizable)
+          && w.collectionBehavior.contains(.fullScreenAllowsTiling),
+        "preferences support native tiling")
+      let id = CGWindowID(w.windowNumber)
+      check(
+        CaptureWindows.includes(id, owner: getpid())
+          && !CaptureWindows.includes(0, owner: getpid()),
+        "only preferences allowed among Pointo windows")
+      let display =
+        (w.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+        .uint32Value ?? CGMainDisplayID()
+      check(
+        SnapWindow.candidates(display: CGDisplayBounds(display)).contains { $0.id == id },
+        "settings is a snap candidate")
+      check(w.firstResponder === sidebar, "sidebar receives keyboard focus")
+      // AppKit tracks outline clicks in its own event loop. Verify the hit target
+      // and dispatch selection through the same native row without global input.
+      let row = sidebar.rect(ofRow: 3)
+      let point = NSPoint(x: row.maxX - 24, y: row.midY)
+      let hit = w.contentView!.hitTest(sidebar.convert(point, to: nil))
+      check(
+        hit?.isDescendant(of: sidebar) == true && sidebar.row(at: point) == 3,
+        "sidebar row hit beyond label")
+      sidebar.selectRowIndexes(
+        IndexSet(integer: sidebar.row(at: point)), byExtendingSelection: false)
       pump()
       pump()
       check(
         findPopup(w.contentView!) != nil && w.frame.height == oldHeight && w.frame.maxY == top,
-        "tab corner click and fixed window top")
+        "sidebar selection and fixed window top")
     }
   }
   controller.prefsWindow?.close()

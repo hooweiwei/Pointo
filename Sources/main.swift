@@ -105,6 +105,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
     ] { edit.addItem(withTitle: n, action: Selector(a), keyEquivalent: k) }
     NSApp.mainMenu = main
+    installWindowMenu(in: main)
     prefs.install()
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       guard let self else { return e }
@@ -338,24 +339,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     current.show()
     return true
   }
+  // AppKit supplies the native Move & Resize commands and their keyboard equivalents.
+  func installWindowMenu(in main: NSMenu) {
+    let menu = NSMenu(title: "窗口")
+    main.addItem(withTitle: menu.title, action: nil, keyEquivalent: "").submenu = menu
+    menu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    NSApp.windowsMenu = menu
+  }
   func settings(_ page: Page) {
     prefs.recording = nil
     prefs.warning = ""
     let w =
       prefsWindow
-      ?? NSWindow(
-        contentRect: CGRect(x: 0, y: 0, width: 580, height: 520),
-        styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered,
+      ?? SettingsWindow(
+        contentRect: CGRect(x: 0, y: 0, width: 840, height: 720),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered,
         defer: false)
     if prefsWindow == nil { w.center() }
     w.isReleasedWhenClosed = false
     w.title = "Pointo 设置"
-    w.level = .floating
+    w.collectionBehavior = [.fullScreenPrimary, .fullScreenAllowsTiling]
     w.titleVisibility = .hidden
     w.titlebarAppearsTransparent = true
     w.delegate = self
     let host = NSHostingView(rootView: SettingsView(page: page))
-    host.sizingOptions = []
+    host.sizingOptions = [.minSize]
     w.contentView = host
     prefsWindow = w
     NSApp.activate(ignoringOtherApps: true)

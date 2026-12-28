@@ -3,10 +3,40 @@ import ImageIO
 import UniformTypeIdentifiers
 
 func makeName(_ date: Date = Date()) -> String {
-  let f = DateFormatter()
-  f.locale = Locale(identifier: "en_US_POSIX")
-  f.dateFormat = "'Screenshot' yyyy-MM-dd 'at' HH.mm.ss'.png'"
-  return f.string(from: date)
+  Preferences.shared.naming.next(date)
+}
+
+private func pngCandidate(_ name: String, index: Int) -> String {
+  guard index > 0 else { return name }
+  let suffix = String(format: "_%03ld.png", index)
+  let stem = name.lowercased().hasSuffix(".png") ? String(name.dropLast(4)) : name
+  return Naming.limited(stem, bytes: 255 - suffix.utf8.count) + suffix
+}
+
+func writeUniquePNG(_ image: CGImage, name: String, directory: URL) throws -> URL {
+  guard let data = png(image) else { throw Failure("无法编码图片") }
+  for index in 0... {
+    let file = directory.appendingPathComponent(pngCandidate(name, index: index))
+    do {
+      try data.write(to: file, options: .withoutOverwriting)
+      return file
+    } catch CocoaError.fileWriteFileExists { continue }
+  }
+  throw Failure("无法生成文件名")
+}
+
+final class PNGSaveDelegate: NSObject, NSOpenSavePanelDelegate {
+  func panel(_ sender: Any, userEnteredFilename filename: String, confirmed: Bool) -> String? {
+    guard confirmed, let folder = (sender as? NSSavePanel)?.directoryURL else { return filename }
+    let name = filename.lowercased().hasSuffix(".png") ? filename : filename + ".png"
+    for index in 0... {
+      let candidate = pngCandidate(name, index: index)
+      if !FileManager.default.fileExists(atPath: folder.appendingPathComponent(candidate).path) {
+        return candidate
+      }
+    }
+    return nil
+  }
 }
 func loadImage(_ image: NSImage) -> CGImage? {
   guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
@@ -88,6 +118,8 @@ func deliver(_ cg: CGImage, _ name: String, pasteboard: NSPasteboard = .general)
 }
 func savePNG(_ cg: CGImage, _ name: String, _ source: URL? = nil) -> Bool {
   let panel = NSSavePanel()
+  let delegate = PNGSaveDelegate()
+  panel.delegate = delegate
   panel.nameFieldStringValue = name
   panel.allowedContentTypes = [.png]
   panel.canCreateDirectories = true
@@ -95,7 +127,9 @@ func savePNG(_ cg: CGImage, _ name: String, _ source: URL? = nil) -> Bool {
   {
     panel.directoryURL = dir
   }
-  guard panel.runModal() == .OK, let url = panel.url else { return false }
+  guard withExtendedLifetime(delegate, { panel.runModal() }) == .OK, let url = panel.url else {
+    return false
+  }
   let inputID = try? source?.resourceValues(forKeys: [.fileResourceIdentifierKey])
     .fileResourceIdentifier
   let destinationID = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey])
@@ -107,12 +141,9 @@ func savePNG(_ cg: CGImage, _ name: String, _ source: URL? = nil) -> Bool {
     pointoAlert("请选择其他文件名，保留原图")
     return false
   }
-  guard let data = png(cg) else {
-    pointoAlert("无法编码图片")
-    return false
-  }
   do {
-    try data.write(to: url, options: .atomic)
+    _ = try writeUniquePNG(
+      cg, name: url.lastPathComponent, directory: url.deletingLastPathComponent())
     if !defaults.bool(forKey: "fixedFolder") {
       defaults.set(url.deletingLastPathComponent(), forKey: "folder")
     }

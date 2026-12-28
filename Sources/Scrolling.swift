@@ -51,7 +51,8 @@ final class ScrollSession: ObservableObject {
   private var finishing = false
   @Published private(set) var stopped = false
   private let stitch = ScrollStitch()
-  private var name = makeName()
+  private var generateName: (() -> String)?
+  private var name: String?
 
   func start(_ rect: CGRect, screen: NSScreen, id: CGDirectDisplayID) {
     let scale = screen.backingScaleFactor
@@ -102,17 +103,16 @@ final class ScrollSession: ObservableObject {
       do {
         let content = try await SCShareableContent.excludingDesktopWindows(
           false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first(where: { $0.displayID == id }),
-          let own = content.applications.first(where: { $0.processID == getpid() })
-        else { throw Failure("无法排除 Pointo 窗口，请重新框选。") }
-        let filter = SCContentFilter(
-          display: display, excludingApplications: [own], exceptingWindows: [])
+        guard let display = content.displays.first(where: { $0.displayID == id }) else {
+          throw Failure("找不到当前显示器")
+        }
+        let filter = try CaptureWindows.filter(display, content: content, scrolling: true)
         let cfg = SCStreamConfiguration()
         cfg.sourceRect = rect
         cfg.showsCursor = false
         cfg.width = w
         cfg.height = h
-        name = controller.prefs.naming.captureName(
+        generateName = controller.prefs.naming.captureName(
           Date(), target: .region(rect), display: CGDisplayBounds(id), content: content)
         let deadline = Date().addingTimeInterval(180)
         var misses = 0
@@ -254,6 +254,7 @@ final class ScrollSession: ObservableObject {
     }
     stop("已停止采集，点完成进入标注")
     controls.orderOut(nil)
+    if name == nil { name = generateName?() }
     if controller.open(image, name: name) { cancel() } else { controls.orderFrontRegardless() }
   }
   func cancel() {

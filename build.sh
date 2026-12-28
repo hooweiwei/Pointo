@@ -17,6 +17,7 @@ for asset in line shape rectangle arrow-up-right master-arrow-up-right round-rec
   [[ -s "$glyphs/$asset.svg" ]] || { echo "Missing Hugeicons/$asset.svg" >&2; exit 1; }
 done
 cp Info.plist "$app/Contents/"
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 for asset in Resources/*.(icns|png|pdf)(N); do cp "$asset" "$app/Contents/Resources/"; done
 cp UI/PointoIcons/{Pointo-Mist-v2.icns,PointoV2Template.svg} "$app/Contents/Resources/"
 package_app() {
@@ -26,6 +27,7 @@ package_app() {
   ditto -c -k --sequesterRsrc --keepParent "$app" "$work/$archive"
   ditto -x -k "$work/$archive" "$check"
   codesign --verify --strict --all-architectures "$check/Pointo.app"
+  cmp LICENSE "$check/Pointo.app/Contents/Resources/LICENSE.txt"
   local exe="$check/Pointo.app/Contents/MacOS/Pointo"
   if [[ "$target" == universal ]]; then
     lipo "$exe" -verify_arch arm64 x86_64
