@@ -129,7 +129,9 @@ final class Pin: NSImageView {
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable],
     backing: .buffered, defer: false)
   var base: CGSize = .zero
-  init(_ cg: CGImage, _ name: String) {
+  let draft: Draft?
+  init(_ cg: CGImage, _ name: String, draft: Draft? = nil) {
+    self.draft = draft
     self.cg = cg
     self.name = name
     super.init(frame: .zero)
@@ -155,13 +157,13 @@ final class Pin: NSImageView {
         x: r.midX - base.width / 2, y: r.midY - base.height / 2, width: base.width,
         height: base.height), display: true)
     let m = NSMenu()
-    for (i, n) in ["拷贝图片", "保存…", "恢复大小", "关闭贴图"].enumerated() {
+    for (i, n) in ["拷贝图片", "保存…", "恢复大小", "继续标注", "鼠标穿透", "原始像素大小", "关闭贴图"].enumerated() {
       let it = m.addItem(withTitle: n, action: #selector(performItem(_:)), keyEquivalent: "")
       it.tag = i
       it.target = self
     }
     menu = m
-    toolTip = "拖动移动 · 滚动缩放 · 右键操作 · 双击关闭"
+    toolTip = "拖动移动 · 滚动缩放 · ⌥ 滚动调透明度 · 右键操作 · 双击关闭"
     panel.orderFrontRegardless()
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -170,6 +172,10 @@ final class Pin: NSImageView {
     if e.clickCount > 1 { closePin() } else { panel.performDrag(with: e) }
   }
   override func scrollWheel(with e: NSEvent) {
+    if e.modifierFlags.contains(.option) {
+      panel.alphaValue = min(1, max(0.15, panel.alphaValue + e.scrollingDeltaY * 0.012))
+      return
+    }
     resize(panel.frame.width / base.width * exp(e.scrollingDeltaY * 0.01))
   }
   func resize(_ factor: CGFloat) {
@@ -187,7 +193,19 @@ final class Pin: NSImageView {
     switch item.tag {
     case 0: _ = deliver(cg, name)
     case 1: _ = savePNG(cg, name)
-    case 2: resize(1)
+    case 2:
+      resize(1)
+      panel.alphaValue = 1
+    case 3:
+      if draft.map({ controller.reopen($0) }) ?? controller.open(cg, name: name) { closePin() }
+    case 4:
+      guard !Preferences.shared.hidden else {
+        notice("请先显示菜单栏图标，方便关闭穿透")
+        return
+      }
+      panel.ignoresMouseEvents = true
+      notice("从 Pointo 菜单关闭鼠标穿透")
+    case 5: resize(CGFloat(cg.width) / (panel.backingScaleFactor * base.width))
     default: closePin()
     }
   }

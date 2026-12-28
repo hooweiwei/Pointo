@@ -1,14 +1,60 @@
 import AppKit
 import ScreenCaptureKit
 
+struct SnapWindow {
+  let id: CGWindowID
+  let frame: CGRect
+
+  static func candidates(display: CGRect) -> [Self] {
+    guard
+      let list = CGWindowListCopyWindowInfo(
+        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    else { return [] }
+    // Quartz gives front-to-back order and top-left global coordinates.
+    return list.compactMap { entry in
+      guard let pid = entry[kCGWindowOwnerPID as String] as? Int32, pid != getpid(),
+        entry[kCGWindowLayer as String] as? Int == 0,
+        (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+        let id = entry[kCGWindowNumber as String] as? CGWindowID,
+        let dict = entry[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: dict),
+        rect.width >= 4, rect.height >= 4, rect.intersects(display)
+      else { return nil }
+      return Self(id: id, frame: rect.offsetBy(dx: -display.minX, dy: -display.minY))
+    }
+  }
+}
+
+enum CaptureTarget {
+  case region(CGRect)
+  case window(SnapWindow)
+}
+
 final class SelectionView: NSView {
+  var candidates: [SnapWindow] = []
+  var snapping = false
+  var hovered: SnapWindow?
+  var dragged = false
+  var loadWindows: (() -> [SnapWindow])?
+  func hover(_ point: CGPoint) {
+    let next = snapping ? candidates.first { $0.frame.contains(point) } : nil
+    if next?.id != hovered?.id || next?.frame != hovered?.frame {
+      hovered = next
+      needsDisplay = true
+    }
+  }
+  override func mouseMoved(with event: NSEvent) {
+    if startPoint == nil { hover(convert(event.locationInWindow, from: nil)) }
+  }
   var startPoint: NSPoint?
   var currentPoint: NSPoint?
-  var onFinish: ((NSRect) -> Void)?
+  var onFinish: ((CaptureTarget) -> Void)?
   var onCancel: (() -> Void)?
 
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func cancelOperation(_ sender: Any?) { onCancel?() }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -26,25 +72,37 @@ final class SelectionView: NSView {
   override func draw(_ dirtyRect: NSRect) {
     NSColor.black.withAlphaComponent(0.35).setFill()
     let path = NSBezierPath(rect: bounds)
-    if let r = selectionRect {
+    let highlight = selectionRect ?? (dragged ? nil : hovered?.frame.intersection(bounds))
+    if let r = highlight {
+      // WindowServer passes clicks through fully transparent pixels of borderless windows.
+      NSColor.black.withAlphaComponent(0.01).setFill()
+      NSBezierPath(rect: r).fill()
+      NSColor.black.withAlphaComponent(0.35).setFill()
       path.append(NSBezierPath(rect: r))
       path.windingRule = .evenOdd
     }
     path.fill()
-    if let r = selectionRect {
+    if let r = highlight {
       ScreenshotOutline.color.setStroke()
       let border = NSBezierPath(rect: r)
       border.lineWidth = 2
       border.stroke()
-      let label = "\(Int(r.width)) × \(Int(r.height))"
+      let label = dragged ? "\(Int(r.width)) × \(Int(r.height))" : "单击截窗口 · 拖动框选 · 空格关闭吸附 · Esc 取消"
       let attrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 12, weight: .medium),
         .foregroundColor: NSColor.white,
       ]
-      (label as NSString).draw(
-        at: NSPoint(x: r.minX, y: max(r.minY - 20, 4)), withAttributes: attrs)
+      let size = (label as NSString).size(withAttributes: attrs)
+      let pt = CGPoint(
+        x: max(6, min(r.minX + 6, bounds.width - size.width - 8)), y: r.minY >= 24 ? r.minY - 20 : 6
+      )
+      NSColor.black.withAlphaComponent(0.8).setFill()
+      NSBezierPath(
+        roundedRect: CGRect(origin: pt, size: size).insetBy(dx: -5, dy: -3), xRadius: 4, yRadius: 4
+      ).fill()
+      (label as NSString).draw(at: pt, withAttributes: attrs)
     } else {
-      let label = "拖动选择区域，松开确认，Esc 取消"
+      let label = snapping ? "拖动框选 · 单击截窗口 · Esc 取消" : "拖动框选 · 空格开启窗口吸附 · Esc 取消"
       let attrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 14, weight: .medium),
         .foregroundColor: NSColor.white,
@@ -58,44 +116,75 @@ final class SelectionView: NSView {
 
   override func mouseDown(with event: NSEvent) {
     startPoint = convert(event.locationInWindow, from: nil)
+    dragged = false
     currentPoint = startPoint
+    if let startPoint { hover(startPoint) }
     needsDisplay = true
   }
   override func mouseDragged(with event: NSEvent) {
     currentPoint = convert(event.locationInWindow, from: nil)
+    if let startPoint, let currentPoint, startPoint.distance(currentPoint) >= 4 { dragged = true }
     needsDisplay = true
   }
   override func mouseUp(with event: NSEvent) {
     currentPoint = convert(event.locationInWindow, from: nil)
-    if let r = selectionRect { onFinish?(r) } else { onCancel?() }
+    if let r = selectionRect {
+      onFinish?(.region(r))
+    } else if !dragged, let startPoint, let currentPoint, startPoint.distance(currentPoint) < 4,
+      let hovered
+    {
+      onFinish?(.window(hovered))
+    } else {
+      // A short click on empty space should leave manual selection ready to drag.
+      startPoint = nil
+      currentPoint = nil
+      dragged = false
+      needsDisplay = true
+    }
   }
   override func keyDown(with event: NSEvent) {
-    if event.keyCode == 53 {
+    if event.keyCode == 49 {
+      guard !event.isARepeat, startPoint == nil else { return }
+      snapping.toggle()
+      if snapping { candidates = loadWindows?() ?? [] }
+      hover(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil))
+      needsDisplay = true
+    } else if event.keyCode == 53 {
       onCancel?()
     }  // Esc
     else if [36, 76].contains(event.keyCode) {  // Enter / 小键盘回车
-      if let r = selectionRect { onFinish?(r) }
+      if let r = selectionRect {
+        onFinish?(.region(r))
+      } else if !dragged, let hovered {
+        onFinish?(.window(hovered))
+      }
     } else {
       super.keyDown(with: event)
     }
   }
 }
 
-final class RegionSelector: NSObject {
+final class RegionSelector: NSObject, NSWindowDelegate {
   let window: NSWindow
   let view: SelectionView
-  var onFinish: ((NSRect) -> Void)?
+  var onFinish: ((CaptureTarget) -> Void)?
   var onCancel: (() -> Void)?
 
   init(screen: NSScreen) {
     view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
-    window = KeyWindow(
-      contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    let panel = ToolPanel(
+      contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+      defer: false)
+    panel.hidesOnDeactivate = false
+    panel.becomesKeyOnlyIfNeeded = false
+    panel.isReleasedWhenClosed = false
+    window = panel
     window.backgroundColor = .clear
     window.isOpaque = false
     window.hasShadow = false
     window.level = .screenSaver
     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    window.acceptsMouseMovedEvents = true
     window.contentView = view
     super.init()
     view.onFinish = { [weak self] r in self?.finish(r) }
@@ -103,39 +192,76 @@ final class RegionSelector: NSObject {
   }
 
   func begin() {
+    window.delegate = self
     NSCursor.crosshair.set()
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(view)
+    if view.snapping { view.candidates = view.loadWindows?() ?? [] }
+    view.hover(view.convert(window.mouseLocationOutsideOfEventStream, from: nil))
   }
 
-  private func finish(_ r: NSRect) {
-    let cb = onFinish
+  func windowDidResignKey(_ notification: Notification) { cancel() }
+
+  private func dismiss() {
+    window.delegate = nil
+    view.onFinish = nil
+    view.onCancel = nil
     NSCursor.arrow.set()
     window.orderOut(nil)
-    cb?(r)
+  }
+  private func finish(_ r: CaptureTarget) {
+    dismiss()
+    onFinish?(r)
   }
   private func cancel() {
-    let cb = onCancel
-    NSCursor.arrow.set()
-    window.orderOut(nil)
-    cb?()
+    dismiss()
+    onCancel?()
   }
 }
 
 // MARK: - 主控制器（菜单栏 + 热键 + 截图）
 
 extension AppController {
-  func capture() {
+  func capture(fullScreen: Bool = false, repeating: Bool = false, delay: Int = 0) {
     guard CGPreflightScreenCaptureAccess() else {
       if CGRequestScreenCaptureAccess() == false,
-        pointoAlert("框选需要屏幕录制权限", "也可以使用系统截屏，再从 Pointo 菜单手动打开图片。", ["打开系统设置", "取消"]) == 0
+        pointoAlert("截图需要屏幕录制权限", "也可以使用系统截屏，再从 Pointo 菜单手动打开图片。", ["打开系统设置", "取消"]) == 0
       {
         openSettings("Privacy_ScreenCapture")
       }
       return
     }
+    if repeating, let last = RepeatArea.last {
+      for screen in NSScreen.screens {
+        guard
+          let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+            as? NSNumber,
+          last.matches(
+            RepeatArea.identity(number.uint32Value), size: screen.frame.size,
+            scale: screen.backingScaleFactor)
+        else { continue }
+        take(.region(last.rect), on: screen, id: number.uint32Value, repeating: true)
+        return
+      }
+      guard pointoAlert("上次使用的显示器或缩放已改变", "请重新框选，避免截错位置。", ["重新框选", "取消"]) == 0 else { return }
+    }
     let screen = activeScreen()
+    guard
+      let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+    else {
+      pointoAlert("找不到当前显示器")
+      return
+    }
+    let displayID = number.uint32Value
+    if fullScreen {
+      take(
+        .region(CGRect(origin: .zero, size: screen.frame.size)), on: screen, id: displayID,
+        delay: delay)
+      return
+    }
     let s = RegionSelector(screen: screen)
+    s.view.snapping = prefs.snapWindows
+    s.view.loadWindows = { SnapWindow.candidates(display: CGDisplayBounds(displayID)) }
     selector = s
     s.onCancel = { [weak self] in
       self?.selector = nil
@@ -144,36 +270,141 @@ extension AppController {
     s.onFinish = { [weak self] region in
       guard let self else { return }
       self.selector = nil
-      self.capturing = true
-      Task { @MainActor in
-        defer { self.capturing = false }
-        do {
-          let content = try await SCShareableContent.excludingDesktopWindows(
-            false, onScreenWindowsOnly: true)
-          let number =
-            screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-          guard let display = content.displays.first(where: { $0.displayID == number?.uint32Value })
-          else { throw Failure("找不到当前显示器") }
-          let omitted = content.applications.filter {
-            $0.processID == ProcessInfo.processInfo.processIdentifier
-          }
-          let filter = SCContentFilter(
-            display: display, excludingApplications: omitted, exceptingWindows: [])
-          let cfg = SCStreamConfiguration()
-          cfg.showsCursor = false
-          cfg.sourceRect = region
-          cfg.width = Int((region.width * screen.backingScaleFactor).rounded())
-          cfg.height = Int((region.height * screen.backingScaleFactor).rounded())
-          let image = try await SCScreenshotManager.captureImage(
-            contentFilter: filter, configuration: cfg)
-          let anchor = CGRect(
-            x: screen.frame.minX + region.minX, y: screen.frame.maxY - region.maxY,
-            width: region.width, height: region.height)
-          self.open(image, anchor: anchor)
-        } catch { pointoAlert("框选失败", error.localizedDescription) }
+      if repeating, case .window(let candidate) = region {
+        let rect = candidate.frame.intersection(CGRect(origin: .zero, size: screen.frame.size))
+        self.take(.region(rect), on: screen, id: displayID, repeating: true)
+      } else {
+        self.take(region, on: screen, id: displayID, repeating: repeating, delay: delay)
       }
     }
-    NSApp.activate(ignoringOtherApps: true)
     s.begin()
+  }
+
+  private func take(
+    _ target: CaptureTarget, on screen: NSScreen, id: CGDirectDisplayID, repeating: Bool = false,
+    delay: Int = 0
+  ) {
+    if delay > 0 {
+      startDelay(delay) { [weak self] in
+        self?.take(target, on: screen, id: id, repeating: repeating)
+      }
+      return
+    }
+    let automatic = repeating && prefs.autoRepeat
+    let folder = prefs.repeatFolder
+    let date = Date()
+    capturing = true
+    Task { @MainActor in
+      defer { capturing = false }
+      do {
+        let content = try await SCShareableContent.excludingDesktopWindows(
+          false, onScreenWindowsOnly: true)
+        let filter: SCContentFilter
+        let cfg = SCStreamConfiguration()
+        cfg.showsCursor = false
+        let region: CGRect
+        let scale: CGFloat
+        switch target {
+        case .region(let rect):
+          guard let display = content.displays.first(where: { $0.displayID == id }) else {
+            throw Failure("找不到当前显示器")
+          }
+          let omitted = content.applications.filter { $0.processID == getpid() }
+          filter = SCContentFilter(
+            display: display, excludingApplications: omitted, exceptingWindows: [])
+          region = rect
+          cfg.sourceRect = rect
+          scale = screen.backingScaleFactor
+        case .window(let candidate):
+          guard
+            let window = content.windows.first(where: {
+              $0.windowID == candidate.id && $0.owningApplication?.processID != getpid()
+            })
+          else {
+            throw Failure("窗口已关闭或无法截取，请重新选择或拖动框选。")
+          }
+          filter = SCContentFilter(desktopIndependentWindow: window)
+          cfg.ignoreShadowsSingleWindow = true
+          let display = CGDisplayBounds(id)
+          region = window.frame.offsetBy(dx: -display.minX, dy: -display.minY)
+          scale = CGFloat(filter.pointPixelScale)
+        }
+        cfg.width = max(1, Int((region.width * scale).rounded()))
+        cfg.height = max(1, Int((region.height * scale).rounded()))
+        let name = prefs.naming.captureName(
+          date, target: target, display: CGDisplayBounds(id), content: content)
+        let image = try await SCScreenshotManager.captureImage(
+          contentFilter: filter, configuration: cfg)
+        let anchor = CGRect(
+          x: screen.frame.minX + region.minX, y: screen.frame.maxY - region.maxY,
+          width: region.width, height: region.height)
+        let area = RepeatArea.identity(id).map {
+          RepeatArea(
+            display: $0, size: screen.frame.size, scale: screen.backingScaleFactor, rect: region)
+        }
+        RepeatArea.last = area
+        if automatic {
+          do {
+            guard let folder else { throw Failure("请在标注与保存中选择自动保存文件夹。") }
+            let url = try await Task.detached(priority: .userInitiated) {
+              try writeUniquePNG(image, name: name, directory: folder)
+            }.value
+            notice("已保存 " + String(url.lastPathComponent.prefix(54)))
+            if selector == nil && NSApp.isActive { restore() }
+            return
+          } catch {
+            pointoAlert("自动保存失败，请手动保存", error.localizedDescription)
+          }
+        }
+        open(image, anchor: anchor, name: name, area: area)
+      } catch { pointoAlert("截图失败", error.localizedDescription) }
+    }
+  }
+}
+
+extension AppController {
+  func startDelay(_ seconds: Int, action: @escaping () -> Void) {
+    cancelDelay()
+    restore()
+    var remaining = seconds
+    let panel = NSPanel(
+      contentRect: CGRect(x: 0, y: 0, width: 166, height: 36),
+      styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    panel.hidesOnDeactivate = false
+    panel.level = .popUpMenu
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    let button = NSButton(title: "", target: self, action: #selector(cancelDelay))
+    button.bezelStyle = .rounded
+    button.appearance = NSAppearance(named: .darkAqua)
+    panel.contentView = button
+    let r = activeScreen().visibleFrame
+    panel.setFrameOrigin(CGPoint(x: r.midX - 83, y: r.maxY - 50))
+    button.title = "\(remaining) 秒后截图 · 取消"
+    panel.orderFrontRegardless()
+    delayPanel = panel
+    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+      guard let self else {
+        timer.invalidate()
+        return
+      }
+      remaining -= 1
+      if remaining > 0 {
+        button.title = "\(remaining) 秒后截图 · 取消"
+        return
+      }
+      self.cancelDelay()
+      action()
+    }
+    delayTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+  @objc func cancelDelay() {
+    delayTimer?.invalidate()
+    delayTimer = nil
+    delayPanel?.orderOut(nil)
+    delayPanel = nil
   }
 }

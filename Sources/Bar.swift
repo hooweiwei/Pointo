@@ -3,24 +3,95 @@ import SwiftUI
 enum ToolbarImages {
   private static var cache: [String: NSImage] = [:]
   static func load(_ name: String) -> NSImage {
-    if let image = cache[name] { return image }
+    load(name, family: name == "arrow-up-right" ? "Kubai" : "Tabler")
+  }
+  static func load(_ name: String, family: String) -> NSImage {
+    let key = "\(family)/\(name).svg"
+    if let image = cache[key] { return image }
     #if CHECKS
       let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         .appendingPathComponent("Resources")
     #else
       let base = Bundle.main.resourceURL!
     #endif
-    let family = name == "arrow-up-right" ? "Kubai" : "Tabler"
-    let url = base.appendingPathComponent("\(family)/\(name).svg")
+    let url = base.appendingPathComponent(key)
     guard let image = NSImage(contentsOf: url) else {
       assertionFailure("Missing toolbar image " + name)
       return NSImage(named: NSImage.cautionName)!
     }
     image.isTemplate = true
-    cache[name] = image
+    cache[key] = image
     return image
   }
 }
+enum MainGlyph: String, CaseIterable {
+  case select, pen, line, shape, text, number, mask, picker, measure
+  case undo, redo, eraser, ocr, translate, command, pin, save, copy, close
+  case chevron = "chevron-down"
+
+  var grouped: Bool { self == .line || self == .shape || self == .mask }
+  var image: NSImage { ToolbarImages.load(rawValue, family: "Hugeicons") }
+}
+
+enum SecondaryGlyph: String, CaseIterable {
+  case arrow = "arrow-up-right"
+  case masterLine = "master-line"
+  case masterArrow = "master-arrow-up-right"
+  case rectangle
+  case round = "round-rectangle"
+  case oval
+  case lens = "zoom-in-area"
+  case bold
+  case alert = "alert-circle"
+  case trash
+
+  var image: NSImage { ToolbarImages.load(rawValue, family: "Hugeicons") }
+
+  static func displaySize(for tool: Tool) -> CGFloat {
+    // Match the 1.25 pt stroke of the 24-unit glyphs inside the same 20 pt slot.
+    switch tool {
+    case .line, .arrow: return (20 * 1.5 / 24) * 41 / 3.5
+    default: return 20
+    }
+  }
+
+  static func subtype(_ tool: Tool) -> NSImage? {
+    switch tool {
+    case .line: return masterLine.image
+    case .arrow: return masterArrow.image
+    case .rect: return rectangle.image
+    case .round: return round.image
+    case .oval: return oval.image
+    case .lens: return lens.image
+    default: return nil
+    }
+  }
+}
+
+private let toolbarInk = Color(red: 245 / 255, green: 246 / 255, blue: 248 / 255)
+
+private struct ToolbarButtonStyle: ButtonStyle {
+  let active: Bool
+  @Environment(\.isEnabled) private var enabled
+  @State private var hovered = false
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .frame(width: 32, height: 32)
+      .contentShape(Rectangle())
+      .background(
+        RoundedRectangle(cornerRadius: 9, style: .circular).fill(
+          active
+            ? Color(red: 119 / 255, green: 145 / 255, blue: 165 / 255)
+            : toolbarInk.opacity(
+              enabled && configuration.isPressed ? 0.24 : enabled && hovered ? 0.10 : 0))
+      )
+      .foregroundStyle(toolbarInk)
+      .opacity(enabled ? 1 : 0.32)
+      .onHover { hovered = $0 }
+  }
+}
+
 struct Bar: View {
   @ObservedObject var editor: Editor
   @ObservedObject var prefs = Preferences.shared
@@ -29,110 +100,135 @@ struct Bar: View {
   @FocusState var focused: Bool
   var style: Style { editor.style }
   var kind: Tool { editor.kind }
-  var compact: Bool { editor.screenRect.width < 630 }
+  var pinned: [Flow] { flows.items.filter { $0.pinned } }
+  static func compact(width: CGFloat, pinned: Int) -> Bool {
+    // 19 actions, three separators, border + padding and room for the shadow.
+    width < CGFloat(19 + pinned) * 32 + 3 * 9 + 12 + 52
+  }
   var body: some View {
+    let hasOptions = kind != .picker || editor.sampled != nil
     VStack(spacing: 6) {
-      if compact {
+      if Self.compact(width: editor.screenRect.width, pinned: pinned.count) {
         row {
           drawing
+          divider
           history
         }
         row {
           commands
+          divider
           exports
         }
       } else {
         row {
           drawing
-          separator
+          divider
           history
-          separator
+          divider
           commands
-          separator
+          divider
           exports
         }
       }
-      if kind != .select && (kind != .picker || editor.sampled != nil) { row { options } }
-    }.padding(2).preferredColorScheme(.dark).environment(\.colorScheme, .dark)
+      if hasOptions {
+        row(shadow: false) { options.foregroundStyle(.white) }
+      }
+    }
+    // Leave transparent space inside the borderless panel for the main row shadow.
+    .padding(.horizontal, 26).padding(.top, AnnotationLayout.topPadding).padding(
+      .bottom, hasOptions ? 2 : 10
+    )
+    .preferredColorScheme(.dark).environment(\.colorScheme, .dark)
+    .onChange(of: pinned.count) { _, _ in
+      DispatchQueue.main.async { [weak editor] in editor?.layout() }
+    }
   }
-  func row<V: View>(@ViewBuilder _ content: () -> V) -> some View {
-    HStack(spacing: 0) { content() }.padding(5).background(
-      Color(red: 0.125, green: 0.13, blue: 0.15).opacity(0.985)
-    ).clipShape(RoundedRectangle(cornerRadius: 11)).overlay(
-      RoundedRectangle(cornerRadius: 11).stroke(.white.opacity(0.16))
-    ).foregroundStyle(.white).fixedSize()
+  func row<V: View>(shadow: Bool = true, @ViewBuilder _ content: () -> V) -> some View {
+    let capsule = RoundedRectangle(cornerRadius: 14, style: .circular)
+    return HStack(spacing: 0) { content() }.frame(minHeight: 32)
+      .padding(5).padding(1)
+      .background(
+        capsule.fill(Color(red: 29 / 255, green: 32 / 255, blue: 38 / 255))
+          .shadow(color: shadow ? .black.opacity(0.38) : .clear, radius: 13, x: 0, y: 10)
+      )
+      .overlay(
+        capsule.strokeBorder(Color(red: 53 / 255, green: 58 / 255, blue: 68 / 255), lineWidth: 1)
+      )
+      .fixedSize()
   }
-  var separator: some View {
-    Rectangle().fill(.white.opacity(0.19)).frame(width: 1, height: 18).padding(.horizontal, 4)
+  var divider: some View {
+    Rectangle().fill(toolbarInk.opacity(0.18)).frame(width: 1, height: 18).padding(.horizontal, 4)
   }
   func icon(
-    _ symbol: String, _ label: String, _ key: String = "", _ active: Bool = false,
-    _ enabled: Bool = true, run: @escaping () -> Void
+    _ image: NSImage, _ label: String, _ key: String = "", grouped: Bool = false,
+    displaySize: CGFloat = 20, active: Bool = false,
+    enabled: Bool = true, run: @escaping () -> Void
   ) -> some View {
     Button(action: run) {
-      Image(nsImage: ToolbarImages.load(symbol)).renderingMode(.template).resizable()
-        .frame(width: 18, height: 18)
-        .frame(width: 27, height: 29).contentShape(Rectangle())
-    }.buttonStyle(Pill(active: active)).disabled(!enabled).opacity(enabled ? 1 : 0.35).help(
-      label + (key.isEmpty ? "" : "  " + key)
-    ).accessibilityLabel(label)
+      Image(nsImage: image).renderingMode(.template).resizable()
+        .frame(width: displaySize, height: displaySize)
+        .frame(width: 20, height: 20)
+        .frame(width: 32, height: 32)
+        .overlay(alignment: .bottomTrailing) {
+          if grouped {
+            Image(nsImage: MainGlyph.chevron.image).renderingMode(.template).resizable()
+              .frame(width: 6, height: 6).padding(3).allowsHitTesting(false).accessibilityHidden(
+                true)
+          }
+        }
+    }.buttonStyle(ToolbarButtonStyle(active: active)).disabled(!enabled)
+      .help(label + (key.isEmpty ? "" : "  " + key)).accessibilityLabel(label)
   }
-  func command(_ label: String, _ symbol: String, _ key: String = "", enabled: Bool = true)
+  func command(_ label: String, _ glyph: MainGlyph, _ key: String = "", enabled: Bool = true)
     -> some View
   {
-    icon(symbol, label, prefs.keys[label] ?? key, false, enabled) { editor.action(label) }
+    icon(glyph.image, label, prefs.keys[label] ?? key, enabled: enabled) { editor.action(label) }
   }
-  func tool(_ t: Tool, group: Bool = false) -> some View {
-    icon(t.symbol, t.rawValue, prefs.keys[t.rawValue] ?? "", editor.tool == t) { editor.choose(t) }
-      .overlay(alignment: .bottomTrailing) {
-        if group {
-          Image(nsImage: ToolbarImages.load("chevron-down")).resizable().frame(width: 6, height: 6)
-            .padding(1)
-            .allowsHitTesting(false)
-        }
-      }
+  func tool(_ t: Tool, _ glyph: MainGlyph) -> some View {
+    icon(
+      glyph.image, t == .select ? "选择 · 拖动边框节点裁剪，双击边框还原" : t.rawValue, prefs.keys[t.rawValue] ?? "",
+      grouped: glyph.grouped, active: editor.tool == t
+    ) { editor.choose(t) }
   }
   @ViewBuilder var drawing: some View {
-    tool(.select)
-    tool(.pen)
-    tool(editor.line, group: true)
-    tool(editor.shape, group: true)
-    tool(.text)
-    tool(.number)
-    tool(.blur)
-    tool(.picker)
-    tool(.measure)
+    tool(.select, .select)
+    tool(editor.pen, .pen)
+    tool(editor.line, .line)
+    tool(editor.shape, .shape)
+    tool(.text, .text)
+    tool(.number, .number)
+    tool(editor.mask, .mask)
+    tool(.picker, .picker)
+    tool(.measure, .measure)
   }
   @ViewBuilder var history: some View {
-    command("撤销", "arrow-back-up", "⌘Z", enabled: !editor.history.undo.isEmpty)
-    command("重做", "arrow-forward-up", "⇧⌘Z", enabled: !editor.history.redo.isEmpty)
-    command("清除所有标记", "eraser", enabled: !editor.sheet.marks.isEmpty)
+    command("撤销", .undo, "⌘Z", enabled: !editor.history.undo.isEmpty)
+    command("重做", .redo, "⇧⌘Z", enabled: !editor.history.redo.isEmpty)
+    command("清除所有标记", .eraser, enabled: !editor.sheet.marks.isEmpty)
   }
   @ViewBuilder var commands: some View {
-    command("识别文字", "text-recognition")
-    command("翻译", "language")
-    command(
-      "快捷指令", flows.running == nil ? "stack-2" : "hourglass-high",
-      enabled: flows.running == nil)
-    ForEach(flows.items.filter { $0.pinned }) { item in
+    command("识别文字", .ocr)
+    command("翻译", .translate)
+    command("快捷指令", .command, enabled: flows.running == nil)
+    ForEach(pinned) { item in
       Button {
         flows.run(item, editor)
       } label: {
         Group {
           if prefs.native, let img = flows.icons[item.id] {
-            Image(nsImage: img).resizable().scaledToFit().frame(width: 18, height: 18)
+            Image(nsImage: img).resizable().scaledToFit().frame(width: 20, height: 20)
           } else {
             Text(String(item.name.prefix(2))).font(.system(size: 10, weight: .medium))
           }
-        }.frame(width: 27, height: 29)
-      }.buttonStyle(Pill(active: false)).help(item.name).accessibilityLabel(item.name)
+        }
+      }.buttonStyle(ToolbarButtonStyle(active: false)).help(item.name).accessibilityLabel(item.name)
     }
   }
   @ViewBuilder var exports: some View {
-    command("固定", "pin")
-    command("保存", "download", "⌘S")
-    command("拷贝并关闭", "copy", "↩")
-    command("关闭", "x", "Esc")
+    command("固定", .pin)
+    command("保存", .save, "⌘S")
+    command("拷贝并关闭", .copy, "↩")
+    command("关闭", .close, "Esc")
   }
   func chip(_ name: String, _ on: Bool = false, _ action: @escaping () -> Void) -> some View {
     Button(action: action) {
@@ -140,7 +236,19 @@ struct Bar: View {
     }.buttonStyle(Pill(active: on))
   }
   @ViewBuilder var options: some View {
-    if kind == .picker, let rgb = editor.sampled {
+    if editor.selected.count > 1 {
+      Text("已选 \(editor.selected.count) 项").font(.system(size: 12)).padding(.horizontal, 6)
+      if editor.selected.contains(where: { !editor.sheet.marks[$0].tool.isMask }) {
+        divider
+        ForEach(palette, id: \.self) { c in
+          Button {
+            editor.apply { $0.color = c }
+          } label: {
+            dot(c, false)
+          }.buttonStyle(.plain).help("批量修改颜色")
+        }
+      }
+    } else if kind == .picker, let rgb = editor.sampled {
       Button {
         let next = editor.last
         editor.choose(next)
@@ -150,19 +258,54 @@ struct Bar: View {
       }.buttonStyle(.plain).help("用作绘制色")
       chip(rgb.value(editor.format)) { copyString(rgb.value(editor.format)) }.help("点击复制色值")
       ForEach(["HEX", "RGB", "HSL", "CMYK"], id: \.self) { f in
-        separator
+        divider
         chip(f, editor.format == f) {
           editor.format = f
           editor.refresh()
         }
       }
-    } else if kind == .blur {
-      ForEach(1...3, id: \.self) { i in
-        chip(["弱", "中", "强"][i - 1], style.strength == i) { editor.apply { $0.strength = i } }
+    } else if kind == .select {
+      chip("−") { editor.setZoom(editor.zoom / 1.25) }.help("缩小 ⌘−")
+      chip("\(Int((editor.zoom*100).rounded()))%") { editor.setZoom(1) }.help("适应画布 ⌘0")
+      chip("＋") { editor.setZoom(editor.zoom * 1.25) }.help("放大 ⌘+")
+      divider
+      Text("⇧ 多选 · 空格拖动平移").font(.system(size: 11)).padding(.horizontal, 6)
+      if editor.sheet.crop != nil {
+        divider
+        chip("还原裁剪") { editor.setCrop(editor.renderer.bounds) }
       }
-      Image(nsImage: ToolbarImages.load("alert-circle")).resizable().frame(width: 16, height: 16)
-        .padding(.horizontal, 6).help("模糊后内容仍可能可辨。敏感信息请用实心矩形覆盖。")
+    } else if kind.isMask {
+      ForEach([Tool.blur, .mosaic, .redact], id: \.self) { t in
+        chip(t.rawValue, kind == t) {
+          if let i = editor.selection {
+            let color = editor.redactionStyle.color
+            editor.mutate {
+              if t == .redact && $0.marks[i].tool != t { $0.marks[i].style.color = color }
+              $0.marks[i].tool = t
+            }
+          } else {
+            editor.choose(t)
+          }
+        }
+      }
+      divider
+      if kind == .redact {
+        colors
+      } else {
+        ForEach(1...3, id: \.self) { i in
+          chip(["弱", "中", "强"][i - 1], style.strength == i) { editor.apply { $0.strength = i } }
+        }
+        Image(nsImage: SecondaryGlyph.alert.image).renderingMode(.template).resizable().frame(
+          width: 20, height: 20
+        ).foregroundStyle(.white)
+          .padding(.horizontal, 6).help("模糊和马赛克仍可能泄露信息。敏感内容请用实色遮挡。")
+      }
     } else {
+      if kind.isPen && editor.selection == nil {
+        chip("画笔", kind == .pen) { editor.choose(.pen) }
+        chip("荧光笔", kind == .highlight) { editor.choose(.highlight) }
+        divider
+      }
       if kind == .number && editor.selection == nil {
         Text("从").padding(.leading, 4)
         TextField("", text: $number).frame(width: 50).focused($focused).padding(.horizontal, 5)
@@ -183,35 +326,46 @@ struct Bar: View {
             editor.window.makeKeyAndOrderFront(nil)
           }
         }
-        separator
+        divider
       }
       if editor.selection == nil && (kind.isLine && kind != .measure || Tool.shapes.contains(kind))
       {
-        ForEach(Tool.lines.contains(kind) ? Tool.lines : Tool.shapes, id: \.self) { t in tool(t) }
-        separator
+        ForEach(Tool.lines.contains(kind) ? Tool.lines : Tool.shapes, id: \.self) { t in
+          if let image = SecondaryGlyph.subtype(t) {
+            icon(
+              image, t.rawValue, t == .lens ? "" : prefs.keys[t.rawValue] ?? "",
+              displaySize: SecondaryGlyph.displaySize(for: t), active: editor.tool == t
+            ) {
+              editor.choose(t)
+            }
+          }
+        }
+        divider
       }
-      ForEach(palette, id: \.self) { c in
-        Button {
-          editor.apply { $0.color = c }
-        } label: {
-          dot(c, style.color == c)
-        }.buttonStyle(.plain).help(c).accessibilityLabel(c)
-      }
-      Button {
-        editor.customColor()
-      } label: {
-        Circle().fill(
-          AngularGradient(
-            colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center)
-        ).frame(width: 16, height: 16).frame(width: 27, height: 26)
-      }.buttonStyle(.plain).help("自定义颜色").accessibilityLabel("自定义颜色")
-      separator
-      if kind == .text || kind == .number {
+      colors
+      divider
+      if kind == .lens {
+        ForEach(2...4, id: \.self) { n in
+          chip("\(n)×", style.strength == n) { editor.apply { $0.strength = n } }
+        }
+      } else if kind == .highlight {
+        ForEach([12, 22, 36], id: \.self) { n in
+          chip(String(n), Int(style.width) == n) { editor.apply { $0.width = CGFloat(n) } }
+        }
+        divider
+        ForEach([25, 38, 55], id: \.self) { n in
+          chip("\(n)%", Int(((style.opacity ?? 0.38) * 100).rounded()) == n) {
+            editor.apply { $0.opacity = CGFloat(n) / 100 }
+          }
+        }
+      } else if kind == .text || kind == .number {
         ForEach(kind == .text ? [16, 24, 36] : [24, 32, 48], id: \.self) { n in
           chip(String(n), Int(style.size) == n) { editor.apply { $0.size = CGFloat(n) } }
         }
         if kind == .text {
-          icon("bold", "粗体", "", style.bold) { editor.apply { $0.bold.toggle() } }
+          icon(SecondaryGlyph.bold.image, "粗体", active: style.bold) {
+            editor.apply { $0.bold.toggle() }
+          }
           chip("描边", style.outline) { editor.apply { $0.outline.toggle() } }
         }
       } else {
@@ -229,9 +383,28 @@ struct Bar: View {
       }
     }
     if editor.selection != nil {
-      separator
-      icon("trash", "删除", "Delete") { editor.remove() }
+      divider
+      icon(SecondaryGlyph.trash.image, "删除", "Delete") { editor.remove() }
     }
+  }
+  @ViewBuilder var colors: some View {
+    ForEach(
+      kind == .highlight ? ["#FFE44D", "#80F58A", "#53DCFF", "#FF88BE"] : palette, id: \.self
+    ) { c in
+      Button {
+        editor.apply { $0.color = c }
+      } label: {
+        dot(c, style.color == c)
+      }.buttonStyle(.plain).help(c).accessibilityLabel(c)
+    }
+    Button {
+      editor.customColor()
+    } label: {
+      Circle().fill(
+        AngularGradient(
+          colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center)
+      ).frame(width: 16, height: 16).frame(width: 27, height: 26)
+    }.buttonStyle(.plain).help("自定义颜色").accessibilityLabel("自定义颜色")
   }
   func dot(_ hex: String, _ active: Bool) -> some View {
     Circle().fill(Color(nsColor: RGB(hex).color)).frame(width: 16, height: 16).overlay(

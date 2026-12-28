@@ -1,0 +1,125 @@
+import AppKit
+
+// All layout calculations use AppKit screen points. Keep the canvas scale independent
+// of the source pixels used by Renderer and by repeat capture.
+struct AnnotationLayout {
+  let screen: CGRect
+  let compact: Bool
+  static let gap: CGFloat = 17
+  static let tagSpace: CGFloat = 36
+  static let topPadding: CGFloat = 10
+  static let margin = ScreenshotOutline.margin
+  var barHeight: CGFloat { (compact ? 144 : 94) + Self.topPadding + 2 }
+  var belowSpace: CGFloat { barHeight + Self.gap - Self.margin - Self.topPadding }
+  var aboveSpace: CGFloat { barHeight + Self.gap - Self.margin - 2 }
+
+  func preview(pixels: CGSize, anchor: CGRect?) -> (frame: CGRect, scale: CGFloat) {
+    let native = anchor.map { $0.width / pixels.width } ?? 1
+    let large =
+      pixels.width * native > screen.width * 0.9
+      || pixels.height * native > screen.height * 0.9
+    let fraction: CGFloat = large ? 0.8 : 1
+    let reservedTop = large ? belowSpace : Self.tagSpace
+    let maxHeight = screen.height - belowSpace - reservedTop - 2 * Self.margin - 2
+    let scale = min(
+      native, screen.width * fraction / pixels.width,
+      max(1, min(screen.height * fraction, maxHeight)) / pixels.height)
+    let size = CGSize(width: pixels.width * scale, height: pixels.height * scale)
+    let center = large || anchor == nil || scale < native
+    let centered = CGPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2)
+    let origin = center ? centered : anchor?.origin ?? centered
+    let frame = CGRect(origin: origin, size: size).insetBy(dx: -Self.margin, dy: -Self.margin)
+    return (position(frame, preferBelow: center).frame, scale)
+  }
+
+  func position(_ frame: CGRect, preferBelow: Bool = false) -> (frame: CGRect, below: Bool) {
+    // Choose the side requiring the least displacement. Reserve both rows even
+    // while picking a color so switching tools never moves the screenshot.
+    let lower = screen.minY + belowSpace
+    let upper = screen.maxY - aboveSpace - frame.height
+    let bottomLimit = screen.minY + Self.tagSpace
+    let topLimit = screen.maxY - Self.tagSpace - frame.height
+    let belowY = max(lower, min(frame.minY, topLimit))
+    let aboveY = max(bottomLimit, min(frame.minY, upper))
+    let below =
+      preferBelow || upper < bottomLimit || abs(belowY - frame.minY) <= abs(aboveY - frame.minY)
+    var adjusted = frame
+    adjusted.origin.y = below ? belowY : aboveY
+    adjusted.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))
+    return (adjusted, below)
+  }
+}
+
+// A separate click-through surface keeps even the faintest halo pixels out of
+// the editor's mouse target. Only the exterior rings are drawn, never a backing.
+final class AnnotationGlow: NSView {
+  static let reach: CGFloat = 32
+  let tint: NSColor
+
+  init(image: CGImage) {
+    tint = Self.dominantColor(image)
+    super.init(frame: .zero)
+  }
+  required init?(coder: NSCoder) { nil }
+
+  private static func dominantColor(_ image: CGImage) -> NSColor {
+    // Sample once, favoring chromatic pixels over white document backgrounds.
+    let n = 32
+    guard
+      let ctx = CGContext(
+        data: nil, width: n, height: n, bitsPerComponent: 8,
+        bytesPerRow: 4 * n, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = ctx.data
+    else {
+      return ScreenshotOutline.color
+    }
+    ctx.interpolationQuality = .none
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
+    let bytes = data.assumingMemoryBound(to: UInt8.self)
+    var counts = [Int: Int]()
+    var best = 0
+    var score = 0
+    for i in stride(from: 0, to: n * n * 4, by: 4) where bytes[i + 3] > 220 {
+      let r = Int(bytes[i])
+      let g = Int(bytes[i + 1])
+      let b = Int(bytes[i + 2])
+      let spread = max(r, g, b) - min(r, g, b)
+      guard spread > 20 else { continue }
+      let bin = (r >> 5) * 64 + (g >> 5) * 8 + (b >> 5)
+      counts[bin, default: 0] += spread
+      if counts[bin, default: 0] > score {
+        best = i
+        score = counts[bin, default: 0]
+      }
+    }
+    guard score > 0 else { return ScreenshotOutline.color }
+    return NSColor(
+      srgbRed: CGFloat(bytes[best]) / 255, green: CGFloat(bytes[best + 1]) / 255,
+      blue: CGFloat(bytes[best + 2]) / 255, alpha: 1)
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let image = bounds.insetBy(dx: Self.reach, dy: Self.reach)
+    let radius = min(8, image.width / 2, image.height / 2)
+    let neutral = RGB("#05080B").color
+    // Composite neutral (12%) and a single tint (3.5%) at zero offset.
+    // Adjacent rings avoid stacking low-alpha fills and rounding their opacity.
+    for i in 0..<32 {
+      let d = CGFloat(i)
+      let fade = 1 - d / Self.reach
+      let ambient = 0.035 * fade
+      let alpha = 0.12 * fade * (1 - ambient) + ambient
+      let color = neutral.blended(withFraction: ambient / alpha, of: tint) ?? neutral
+      color.withAlphaComponent(alpha).setFill()
+      let ring = NSBezierPath(
+        roundedRect: image.insetBy(dx: -d - 1, dy: -d - 1),
+        xRadius: radius + d + 1, yRadius: radius + d + 1)
+      ring.append(
+        NSBezierPath(
+          roundedRect: image.insetBy(dx: -d, dy: -d),
+          xRadius: radius + d, yRadius: radius + d))
+      ring.windingRule = .evenOdd
+      ring.fill()
+    }
+  }
+}

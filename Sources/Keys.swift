@@ -1,7 +1,15 @@
 import Carbon
 import SwiftUI
 
-let globalCommands = ["截图并标注", "标注剪贴板图片", "固定剪贴板图片"]
+let globalActions = [
+  (title: "截图并标注", icon: "rectangle.dashed", tag: 0),
+  (title: "全屏截图并标注", icon: "display", tag: 11),
+  (title: "重复上次截图区域", icon: "repeat", tag: 12),
+  (title: "标注剪贴板图片", icon: "doc.on.doc", tag: 1),
+  (title: "固定剪贴板图片", icon: "pin", tag: 2),
+  (title: "显示或隐藏全部贴图", icon: "pin.slash", tag: 4),
+]
+let globalCommands = globalActions.map(\.title)
 let editorCommands = Tool.allCases.map(\.rawValue) + ["识别文字", "翻译", "固定", "快捷指令"]
 let builtins = [
   "选择": "V", "手绘": "P", "线条": "L", "箭头": "A", "矩形": "R", "椭圆": "O", "文字": "T", "编号": "N", "模糊": "B",
@@ -36,6 +44,30 @@ final class Preferences: ObservableObject {
     }
     return keys
   }()
+  @Published var allowRecovery = defaults.bool(forKey: "allowRecovery") {
+    didSet {
+      defaults.set(allowRecovery, forKey: "allowRecovery")
+      if !allowRecovery { RecentEdit.shared.clear() }
+    }
+  }
+  @Published var naming = Naming(rawValue: defaults.string(forKey: "naming") ?? "") ?? .standard {
+    didSet { defaults.set(naming.rawValue, forKey: "naming") }
+  }
+  @Published var autoRepeat = defaults.bool(forKey: "autoRepeat") {
+    didSet { defaults.set(autoRepeat, forKey: "autoRepeat") }
+  }
+  @Published var repeatFolder = defaults.url(forKey: "repeatFolder") {
+    didSet { defaults.set(repeatFolder, forKey: "repeatFolder") }
+  }
+  @Published var snapWindows = !defaults.bool(forKey: "disableWindowSnap") {
+    didSet { defaults.set(!snapWindows, forKey: "disableWindowSnap") }
+  }
+  @Published var recognition = RecognitionMode.current {
+    didSet {
+      defaults.set(recognition.rawValue, forKey: "recognitionMode")
+      controller.editor?.ocr.invalidate()
+    }
+  }
   @Published var recording: String?
   @Published var warning = ""
   @Published var failures = Set<String>()
@@ -52,6 +84,7 @@ final class Preferences: ObservableObject {
     didSet {
       defaults.set(hidden, forKey: "hidden")
       controller.status?.isVisible = !hidden
+      if hidden { for pin in controller.pins { pin.panel.ignoresMouseEvents = false } }
     }
   }
   private var refs: [String: EventHotKeyRef] = [:]
@@ -67,7 +100,7 @@ final class Preferences: ObservableObject {
           GetEventParameter(
             event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
             MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr, id.signature == 0x504F_494E,
-          id.id > 0, id.id <= 3
+          id.id > 0, id.id <= UInt32(globalActions.count)
         else { return OSStatus(eventNotHandledErr) }
         let index = Int(id.id) - 1
         DispatchQueue.main.async {
@@ -76,7 +109,7 @@ final class Preferences: ObservableObject {
             p.warning = "此组合已用于「\(globalCommands[index])」"
             return
           }
-          controller.invoke(index)
+          controller.invoke(globalActions[index].tag)
         }
         return noErr
       }, 1, &spec, nil, nil)
@@ -121,7 +154,8 @@ final class Preferences: ObservableObject {
         return
       }
       if [
-        "⌘C", "⌘S", "⌘Z", "⇧⌘Z", "⌘O", "⌘Q", "⌘W", "⌘V", "⌘X", "⌘A", "⌘H", "⌘M", "⌘N", "⌘T", "⇧⌘3",
+        "⌘0", "⌘C", "⌘S", "⌘Z", "⇧⌘Z", "⌘O", "⌘Q", "⌘W", "⌘V", "⌘X", "⌘A", "⌘H", "⌘M", "⌘N", "⌘T",
+        "⇧⌘3",
         "⇧⌘4", "⇧⌘5", "⇧⌘6", "⌃⇧⌘3", "⌃⇧⌘4", "⌃⇧⌘5", "⌃⇧⌘6",
       ].contains(k) {
         warning = "与系统截屏或常用命令冲突"

@@ -10,14 +10,16 @@
 
 Pointo 是一款专注于**截图之后**的轻量标注工具。工具栏贴着图片出现，改完就收起。你可以沿用 macOS 自带截图，也可以从菜单栏直接框选。平时它安静地留在菜单栏，**不监听剪贴板，不扫描截图目录**。其他应用和自动化脚本截图时，Pointo 不会弹出来。
 
-<p align="center"><img src="Docs/toolbar.png" width="554" alt="Pointo 深色浮动工具栏，箭头、颜色和线宽选项"></p>
+<p align="center"><img src="Docs/toolbar.png" width="699" alt="Pointo 深色浮动工具栏，箭头、颜色和线宽选项"></p>
+
+**要把十几个页面截成一组图？** 框选一次，翻到下一页，按快捷键就能把同一位置的内容保存为 PNG。用时间、应用和窗口标题自动命名，回到文件夹就能按顺序查看。详见[连续截图与标注指南](Docs/capture-workflow.md)。
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.0.1（Build 5） | 下载大小 |
+| Mac 机型 | Pointo 1.2.0（Build 6） | 下载大小 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.0.1/Pointo-1.0.1-macOS-arm64.dmg) | 约 3.6 MiB |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.0.1/Pointo-1.0.1-macOS-x86_64.dmg) | 约 3.7 MiB |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.2.0/Pointo-1.2.0-macOS-arm64.dmg) | 约 3.8 MiB |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.2.0/Pointo-1.2.0-macOS-x86_64.dmg) | 约 3.9 MiB |
 
 在  →「关于本机」查看芯片型号。打开 DMG，把 Pointo 拖进「应用程序」，推出安装盘，再从「应用程序」打开。Pointo 常驻菜单栏，隐藏图标后重新打开应用即可进入设置。
 
@@ -26,7 +28,7 @@ Pointo 是一款专注于**截图之后**的轻量标注工具。工具栏贴着
 **任选一种方式开始。**
 
 - **沿用系统截图**　按 ⌃⇧⌘4 将选区截到剪贴板，点菜单栏的「标注剪贴板图片」。也可以「打开图片…」编辑本地文件。这两种方式都不需要给 Pointo 录屏权限。
-- **直接框选**　点击「截图并标注」，首次按提示允许屏幕录制。Pointo 使用 macOS ScreenCaptureKit 获取选区。全新安装不占用全局热键，可在「设置 → 快捷键」绑定。
+- **直接截图**　点击「截图并标注」，首次按提示允许屏幕录制。单击高亮窗口，或拖动框选。空格切换窗口吸附，Esc 取消。菜单栏还支持全屏和延时截图。全新安装不占用全局热键，可在「设置 → 快捷键」绑定。
 - **固定对照**　点「固定剪贴板图片」，让参考图浮在其他窗口上方。适合边改稿边对照。
 
 ## 在一张图上把事情说清楚
@@ -34,12 +36,13 @@ Pointo 是一款专注于**截图之后**的轻量标注工具。工具栏贴着
 | 场景 | 怎么用 |
 | --- | --- |
 | 反馈问题 | 手绘、箭头、线条、矩形、圆角矩形、椭圆和文字。连续编号可指定起点，也能重新编号。 |
-| 调整标注 | 按 V 选中对象，拖动位置或端点，双击修改文字。删除、清空均可撤销。 |
-| 核对设计 | 标尺读出原图像素距离。取色后切换 HEX、RGB、HSL、CMYK，点击数值即可拷贝。 |
-| 隐去内容 | 可局部模糊。敏感文字请用不透明实心矩形完整遮盖，导出前检查结果。 |
+| 调整标注 | 按 V 选择，按住 Shift 多选。双击编辑文字，拖动文本框左右节点调宽。删除、清空均可撤销。 |
+| 核对设计 | 荧光笔标重点，放大镜突出局部，标尺读出原图像素距离。取色后切换 HEX、RGB、HSL、CMYK，点击数值即可拷贝。 |
+| 隐去内容 | 可用模糊、马赛克或实色遮挡。敏感信息请用实色完整覆盖，导出前检查图片和文件名。 |
+| 裁剪和导出 | 拖动八个节点裁剪，双击边框恢复范围。拖出尺寸标签，即可把标注图存到 Finder。 |
 | 交给快捷指令 | 在「管理快捷指令」添加系统指令，最多固定三个。运行时传入带标注的 PNG，可接入自己的归档、转换等流程。 |
 
-在画布上按 **回车** 或点击拷贝按钮，拷贝成功后自动关闭。**⌘C** 拷贝后保留窗口，**⌘S** 另存原像素尺寸的 PNG，**Esc** 取消或关闭。默认文件名形如 `Screenshot 2026-12-27 at 21.30.00.png`，粘贴时是否保留文件名取决于目标应用。
+在画布上按 **回车** 或点击拷贝按钮，拷贝成功后自动关闭。**⌘C** 拷贝后保留窗口，**⌘S** 按裁剪范围另存原分辨率 PNG，**Esc** 取消或关闭。默认文件名形如 `Screenshot 2026-12-27 at 21.30.00.png`，粘贴时是否保留文件名取决于目标应用。
 
 ## 文字识别与翻译
 
@@ -47,7 +50,7 @@ Pointo 是一款专注于**截图之后**的轻量标注工具。工具栏贴着
 
 | 功能 | 系统要求与处理方式 |
 | --- | --- |
-| OCR 文字识别 | macOS 14.0 起，调用 [Apple Vision](https://developer.apple.com/documentation/vision/recognizing-text-in-images) 的 `VNRecognizeTextRequest`。在本机处理，可离线使用。当前优先简体中文和英语，开启自动语言检测。 |
+| OCR 文字识别 | macOS 14.0 起，调用 [Apple Vision](https://developer.apple.com/documentation/vision/recognizing-text-in-images) 的 `VNRecognizeTextRequest`。在本机处理，可离线使用。在「设置 → 识别与翻译」中可选自动检测、简体中文优先或英语优先。 |
 | 内置翻译浮层 | macOS 14.4 起，使用系统 Translation 框架的 `translationPresentation`。Pointo 只把选中文字或识别全文交给系统翻译，语言组合取决于 macOS 支持情况。 |
 | macOS 14.0–14.3 | 可正常 OCR。选中识别结果后右键，若系统菜单提供「翻译」即可使用。此版本没有应用内翻译浮层。 |
 
@@ -55,9 +58,9 @@ Pointo 是一款专注于**截图之后**的轻量标注工具。工具栏贴着
 
 ## 后台占用实测
 
-**只驻留菜单栏时，内存足迹约 13 MB，平均 CPU 约占单核的 0.02%。** 在 Apple M5、16 GB、macOS 27.3.1 上，使用 1.0.1 的 arm64 发布包副本，更换测试用应用标识和可执行文件名后重新临时签名。冷启动后未打开窗口，连续测量 60 秒。每 5 秒读取一次，13 次 `footprint` 均为 13 MB，`ps` 累计 CPU 时间增加约 0.01 秒。可用[采样脚本](Docs/measure.sh)复测。
+**只驻留菜单栏时，内存足迹约 13 MB，平均 CPU 约占单核的 0.02%。** 在 Apple M5、16 GB、macOS 27.3.1 上，使用 1.2.0 的 arm64 发布包副本，更换测试用应用标识和可执行文件名后重新临时签名。锁屏期间冷启动，未打开编辑或设置窗口，连续测量 60 秒。每 5 秒读取一次，13 次 `footprint` 均为 13 MB，`ps` 累计 CPU 时间增加约 0.01 秒。可用[采样脚本](Docs/measure.sh)复测。
 
-### 一张 4K 图片需要多少内存？
+### 历史基准对比 · 1.0.0 与 1.0.1 的 4K 图片处理
 
 下面两版使用相同的[基准程序](Tests/Benchmark.swift)分别编译。每个场景启动独立进程，打开一张 3840 × 2160 的合成图，完成操作后复制 PNG 到专用剪贴板并关闭。表中为主进程物理内存足迹，单位 MiB。
 
@@ -79,10 +82,12 @@ Tests/benchmark.sh normal picker blur repeat
 
 ## 权限与文件
 
-- **录屏**　只在主动框选时需要。若开关已开启仍反复提示，请先退出所有副本，确认从「应用程序」启动。必要时在「隐私与安全 → 录屏与系统录音」移除旧记录，重新添加安装的 Pointo。
+- **录屏**　从 Pointo 主动截图时使用 ScreenCaptureKit，需要屏幕录制权限。若开关已开启仍反复提示，请先退出所有副本，确认从「应用程序」启动。必要时在「隐私与安全 → 录屏与系统录音」移除旧记录，重新添加安装的 Pointo。
 - **快捷指令**　读取原生图标可能请求自动化权限。首次运行每条指令前会确认，后续点选即可执行。请检查指令自身是否联网或修改文件。
-- **临时文件**　为支持带文件名粘贴，拷贝时会在系统临时目录的 `Pointo-<uid>/Clipboard` 暂存 PNG。快捷指令输入放在 `Runs` 下，运行结束后尝试删除。应用启动时尝试清理这两个目录内超过 24 小时的临时子目录。
-- **登录启动**　如果系统拒绝自动注册，可在「系统设置 → 通用 → 登录项与扩展」手动添加已安装的应用。本版未配置在线更新源，请从 GitHub Releases 获取更新。
+- **临时文件**　为支持带文件名粘贴和拖出图片，拷贝或拖出时会在系统临时目录的 `Pointo-<uid>/Clipboard` 暂存 PNG。快捷指令输入放在 `Runs` 下，运行结束后尝试删除。应用启动时尝试清理这两个目录内超过 24 小时的临时子目录。
+- **登录启动**　如果系统拒绝自动注册，可在「系统设置 → 通用 → 登录项与扩展」手动添加已安装的应用。
+- **重新编辑**　「允许恢复上次截图」默认关闭。开启后保留最近一次编辑输出的原图和标注，10 分钟后释放。可继续标注的贴图单独保留原图直到关闭。原图可能包含遮挡前的内容。
+- **检查更新**　在「设置 → 通用设置」手动查询 GitHub Releases。发现新版本时可打开发布页下载。
 
 ## 从源码构建
 
@@ -104,4 +109,4 @@ PATH="$PWD/build/dmg-env/bin:$PATH" ./Packaging/package.sh
 
 ## 致谢
 
-由 **weiwei** 开发。浮动工具栏使用 [Tabler Icons](Resources/Tabler/LICENSE) 和 [Kubai Icons](Resources/Kubai/LICENSE) 的 SVG 图标。感谢 macshot 带来的交互灵感。
+由 **weiwei** 开发。浮动工具栏使用 [Hugeicons Free](Resources/Hugeicons/README.md) 和 Pointo 自有图标。应用还包含 [Tabler Icons](Resources/Tabler/LICENSE) 和 [Kubai Icons](Resources/Kubai/LICENSE) 资源。感谢 macshot 带来的交互灵感。

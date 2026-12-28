@@ -18,6 +18,44 @@ func runChecks() {
     try? rep.representation(using: .png, properties: [:])?.write(
       to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
   }
+  func checkSurfaces(_ editor: Editor) {
+    guard let halo = editor.glow.contentView, let content = editor.window.contentView else {
+      return
+    }
+    check(
+      editor.glow.isVisible && editor.glow.ignoresMouseEvents && !editor.window.hasShadow
+        && !editor.glow.hasShadow, "click-through glow without system shadow")
+    let image = editor.window.convertToScreen(editor.canvas.frame)
+    check(editor.glow.frame == image.insetBy(dx: -32, dy: -32), "32 pt centered halo")
+    check(
+      abs(image.minY - editor.paletteWindow.frame.maxY + AnnotationLayout.topPadding - 17) < 1,
+      "17 pt visual toolbar gap")
+    guard let dir = ProcessInfo.processInfo.environment["POINTO_CHECK_DIR"] else { return }
+    let views = [halo, content, editor.hosting!]
+    let frames = views.map { $0.window!.convertToScreen($0.frame) }
+    let rect = frames.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -18, dy: -18)
+    let layers = views.map { view -> NSBitmapImageRep in
+      let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      return bitmap
+    }
+    for (name, hex) in [("dark", "#1D2026"), ("light", "#EDF0F3"), ("white", "#FFFFFF")] {
+      let shot = NSImage(size: rect.size)
+      shot.lockFocus()
+      RGB(hex).color.setFill()
+      CGRect(origin: .zero, size: rect.size).fill()
+      for (layer, frame) in zip(layers, frames) {
+        layer.draw(
+          in: frame.offsetBy(dx: -rect.minX, dy: -rect.minY),
+          from: CGRect(origin: .zero, size: layer.size), operation: .sourceOver,
+          fraction: 1, respectFlipped: true, hints: nil)
+      }
+      shot.unlockFocus()
+      let result = NSBitmapImageRep(data: shot.tiffRepresentation!)!
+      try! result.representation(using: .png, properties: [:])!.write(
+        to: URL(fileURLWithPath: dir).appendingPathComponent("surface-" + name + ".png"))
+    }
+  }
   let base = CGContext(
     data: nil, width: 960, height: 520, bitsPerComponent: 8, bytesPerRow: 0,
     space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -53,11 +91,91 @@ func runChecks() {
     "canvas scale preserved")
   check(
     sampleRGB(e.output()!, x: 0, y: 0)?.hex == "#FF0000", "screenshot frame excluded from export")
+  check(
+    MainGlyph.allCases.count == 20
+      && MainGlyph.allCases.allSatisfy {
+        $0.image.isValid && $0.image.isTemplate && $0.image.size == CGSize(width: 24, height: 24)
+      }, "19 Hugeicons and caret are template images")
+  check(
+    SecondaryGlyph.allCases.count == 10
+      && SecondaryGlyph.allCases.allSatisfy {
+        let side: CGFloat = ($0 == .masterLine || $0 == .masterArrow) ? 41 : 24
+        return $0.image.isValid && $0.image.isTemplate
+          && $0.image.size == CGSize(width: side, height: side)
+          && $0.image === ToolbarImages.load($0.rawValue, family: "Hugeicons")
+      }, "secondary templates preserve 24 and 41 pt artboards")
+  check(
+    SecondaryGlyph.subtype(.line) === SecondaryGlyph.masterLine.image
+      && SecondaryGlyph.masterLine.image !== MainGlyph.line.image
+      && SecondaryGlyph.subtype(.rect) === SecondaryGlyph.rectangle.image
+      && SecondaryGlyph.rectangle.image !== MainGlyph.shape.image
+      && SecondaryGlyph.subtype(.arrow) === SecondaryGlyph.masterArrow.image
+      && SecondaryGlyph.subtype(.round) === SecondaryGlyph.round.image
+      && SecondaryGlyph.subtype(.oval) === SecondaryGlyph.oval.image
+      && SecondaryGlyph.subtype(.lens) === SecondaryGlyph.lens.image,
+    "secondary tool glyph mappings")
+  check(
+    SecondaryGlyph.arrow.image !== ToolbarImages.load("arrow-up-right")
+      && SecondaryGlyph.bold.image !== ToolbarImages.load("bold"),
+    "secondary cache separates Kubai and Tabler")
+  let lineSize = SecondaryGlyph.displaySize(for: .line)
+  check(
+    lineSize == SecondaryGlyph.displaySize(for: .arrow)
+      && abs(lineSize * 3.5 / 41 - 20 * 1.5 / 24) < 0.001
+      && abs(lineSize * 40.8333 / 41 - 20 * 17.5 / 24) < 0.1,
+    "secondary line and arrow match primary line stroke and extent")
+  check(
+    Tool.shapes.allSatisfy { SecondaryGlyph.displaySize(for: $0) == 20 },
+    "secondary shape sizes unchanged")
+  let arrowSVG = try! String(
+    contentsOfFile: "Resources/Hugeicons/arrow-up-right.svg", encoding: .utf8)
+  let lineSVG = try! String(contentsOfFile: "Resources/Hugeicons/master-line.svg", encoding: .utf8)
+  check(
+    lineSVG.contains(#"viewBox="0 0 41 41""#) && lineSVG.contains(#"stroke-width="3.5""#)
+      && lineSVG.contains("M1.75 39.0833L39.0833 1.75"), "original Figma line master")
+  let masterSVG = try! String(
+    contentsOfFile: "Resources/Hugeicons/master-arrow-up-right.svg", encoding: .utf8)
+  check(
+    masterSVG.contains(#"viewBox="0 0 41 41""#) && masterSVG.contains(#"stroke-width="3.5""#)
+      && masterSVG.contains("M36.7505 4.08318L1.75 39.0837")
+      && SecondaryGlyph.masterArrow.image !== SecondaryGlyph.arrow.image, "independent master arrow"
+  )
+  check(
+    arrowSVG.contains("l-15.5 15.5")
+      && SecondaryGlyph.subtype(.arrow) === SecondaryGlyph.masterArrow.image,
+    "previous long arrow retained separately")
+  check(MainGlyph.allCases.filter(\.grouped) == [.line, .shape, .mask], "group indicators")
+  check(MainGlyph.pin.image !== ToolbarImages.load("pin"), "family-specific image cache")
+  check(
+    Bar.compact(width: 698, pinned: 0) && !Bar.compact(width: 699, pinned: 0)
+      && Bar.compact(width: 750, pinned: 3), "compact layout accounts for pinned actions")
+  check(e.hosting!.fittingSize.width == 647 + 52, "main toolbar width with shadow")
   capture(e.hosting!, "bar")
+  for tool in Tool.lines + Tool.shapes + [.blur, .mosaic, .redact, .text] {
+    e.choose(tool)
+    pump()
+    check(
+      e.kind == tool
+        && e.paletteWindow.frame.height == AnnotationLayout.topPadding + 44 + 6 + 44 + 2,
+      "secondary row " + tool.rawValue)
+    capture(e.hosting!, "options-" + tool.rawValue)
+  }
   draw(.line, 100, 200, 400, 200)
   e.choose(.select)
+  pump()
+  capture(e.hosting!, "review-C")
+  Flows.shared.items = (1...3).map { Flow(id: String($0), name: "测试\($0)", pinned: true) }
+  pump()
+  check(e.paletteWindow.frame.width == 699 + 3 * 32, "pinned flows expand the live toolbar")
+  capture(e.hosting!, "pinned")
+  Flows.shared.items = []
+  pump()
+  check(e.paletteWindow.frame.width == 699, "unpin restores toolbar width")
   e.down(CGPoint(x: 100, y: 200), double: false)
   e.endDrag()
+  pump()
+  check(e.selection != nil && e.kind == .line, "selected object shows delete action")
+  capture(e.hosting!, "options-selected")
   e.down(CGPoint(x: 400, y: 200), double: false)
   e.drag(CGPoint(x: 500, y: 210), shift: false)
   e.endDrag()
@@ -107,6 +225,7 @@ func runChecks() {
   e.choose(.arrow)
   pump()
   capture(content, "screenshot-frame")
+  checkSurfaces(e)
   let composed = e.output()!
   check(
     composed.width == 960 && composed.height == 520 && pixel(composed, 125, 80).g < 150,
@@ -192,6 +311,114 @@ func runChecks() {
   check(worker.panel == nil && worker.original.isEmpty, "editing invalidates OCR")
   pump()
   check(worker.panel == nil, "stale OCR completion dropped")
+  let date = Date(timeIntervalSince1970: 1720000000.125)
+  let title = Naming.title.filename(date, app: "Safari", title: "  订单 / 详情:页面\n")
+  check(title.hasSuffix(" - Safari - 订单 详情 页面.png") && !title.contains("/"), "safe window title")
+  check(
+    Naming.standard.filename(date, app: "A", title: "B") == makeName(date)
+      && Naming.title.filename(date, app: nil, title: "private") == makeName(date)
+      && Naming.title.filename(date, app: "Safari", title: nil).hasSuffix(" - Safari.png"),
+    "naming fallbacks")
+  check(
+    Naming.title.filename(date, app: "App", title: String(repeating: "图", count: 400)).utf8.count
+      < 240, "UTF-8 title length")
+  let area = RepeatArea(
+    display: "test", size: CGSize(width: 1440, height: 900), scale: 2,
+    rect: CGRect(x: 30, y: 50, width: 480, height: 260))
+  RepeatArea.last = area
+  check(
+    RepeatArea.last == area && area.matches("test", size: area.size, scale: 2)
+      && !area.matches("other", size: area.size, scale: 2)
+      && !area.matches("test", size: area.size, scale: 1),
+    "repeat checks display geometry")
+  do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let first = try writeUniquePNG(original, name: title, directory: dir)
+    let second = try writeUniquePNG(hidden, name: title, directory: dir)
+    check(
+      first != second && second.lastPathComponent.hasSuffix(" (2).png")
+        && pixel(readImage(first)!, 200, 70).hex == pixel(original, 200, 70).hex
+        && pixel(readImage(second)!, 200, 70).hex == "#333333", "one-key save never overwrites")
+  } catch { check(false, "save failure \(error)") }
+  let neat = Editor(original, name: title)
+  neat.captureArea = area
+  check(neat.name == title, "capture name flows into editor")
+  neat.choose(.highlight)
+  neat.down(CGPoint(x: 100, y: 170), double: false)
+  neat.drag(CGPoint(x: 400, y: 180), shift: true)
+  neat.endDrag()
+  let highlighted = pixel(neat.output()!, 220, 170)
+  check(
+    neat.sheet.marks.last?.b.y == 170 && highlighted.r == 255 && highlighted.b < 255
+      && highlighted.b > 100, "transparent straight highlighter")
+  pump()
+  capture(neat.hosting!, "highlight")
+  neat.choose(.mosaic)
+  neat.down(CGPoint(x: 12, y: 4), double: false)
+  neat.drag(CGPoint(x: 180, y: 180), shift: false)
+  neat.endDrag()
+  let mosaic = neat.output()!
+  check(
+    (40...80).contains(where: { pixel(mosaic, $0, 50).hex != pixel(original, $0, 50).hex })
+      && pixel(mosaic, 15, 50).r > 190, "mosaic alters edge")
+  neat.choose(.redact)
+  neat.down(CGPoint(x: 120.4, y: 150.4), double: false)
+  neat.drag(CGPoint(x: 250.1, y: 180.1), shift: false)
+  neat.endDrag()
+  let covered = neat.output()!
+  check(
+    pixel(covered, 120, 150).hex == "#333333" && pixel(covered, 250, 180).hex == "#333333"
+      && pixel(covered, 200, 170).hex == "#333333",
+    "redaction covers fractional edges above highlights")
+  pump()
+  capture(neat.hosting!, "mask")
+  for i in 0..<8 {
+    let r = ScreenshotOutline.adjusted(
+      neat.renderer.bounds, handle: i, dx: i < 5 ? 11 : -11, dy: [0, 3, 5].contains(i) ? 10 : -10,
+      within: neat.renderer.bounds)
+    check(neat.renderer.bounds.contains(r) && r != neat.renderer.bounds, "crop handle \(i)")
+  }
+  let grip = neat.outline.nodes[0]
+  let gripPoint = neat.outline.convert(grip, to: neat.window.contentView!)
+  check(neat.window.contentView!.hitTest(gripPoint) === neat.outline, "crop node accepts mouse")
+  func cropMouse(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: neat.outline.convert(point, to: nil), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: neat.window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+  let end = grip.offset(40 * neat.scale, 30 * neat.scale)
+  neat.outline.mouseDown(with: cropMouse(.leftMouseDown, grip))
+  neat.outline.mouseDragged(with: cropMouse(.leftMouseDragged, end))
+  neat.outline.mouseUp(with: cropMouse(.leftMouseUp, end))
+  check(neat.cropRect.origin == CGPoint(x: 40, y: 30), "drag adjusts image crop")
+  neat.action("撤销")
+  neat.setCrop(CGRect(x: 100, y: 120, width: 300, height: 220))
+  let cut = neat.output()!
+  check(
+    cut.width == 300 && cut.height == 220 && pixel(cut, 100, 50).hex == "#333333",
+    "cropped output keeps mark coordinates")
+  check(
+    RepeatArea.last?.rect == CGRect(x: 80, y: 110, width: 150, height: 110),
+    "repeat follows cropped source pixels")
+  capture(neat.window.contentView!, "crop")
+  neat.action("撤销")
+  check(neat.sheet.crop == nil && neat.output()!.width == 960, "undo crop")
+  neat.action("重做")
+  neat.action("清除所有标记")
+  check(neat.output()!.width == 300 && neat.dirty, "clear preserves crop")
+  neat.action("撤销")
+  neat.testPasteboard = pb
+  neat.copy(true)
+  let copied = NSBitmapImageRep(data: pb.data(forType: .png)!)!
+  check(
+    copied.pixelsWide == 300
+      && URL(string: pb.string(forType: .fileURL)!)!.lastPathComponent == title,
+    "named cropped clipboard")
+  RepeatArea.last = nil
+  controller.editor = e
   let pref = Preferences.shared
   pref.set("箭头", "K")
   pref.set("矩形", "K")
@@ -203,11 +430,171 @@ func runChecks() {
   let menu = NSMenu()
   controller.menuNeedsUpdate(menu)
   check(menu.items.first?.title == "截图并标注" && menu.size.width >= 220, "status menu")
+  check(
+    menu.items.split(whereSeparator: { $0.isSeparatorItem }).map { $0.map(\.tag) } == [
+      [0, 11, 12, 0], [1, 2, 3, 5], [6, 7, 8, 9], [10],
+    ] && menu.items[1].title == "全屏截图并标注",
+    "capture and clipboard commands")
+  let release = try! JSONDecoder().decode(
+    PublishedRelease.self, from: Data(#"{"tag_name":"v1.0.10","assets":[]}"#.utf8))
+  check(
+    release.version?.compare("1.0.9", options: .numeric) == .orderedDescending, "GitHub release tag"
+  )
+  let testScreen = activeScreen()
+  for size in [
+    CGSize(width: 640, height: 600), CGSize(width: 1440, height: 900),
+    CGSize(width: 2560, height: 1440),
+  ] {
+    let visible = CGRect(origin: CGPoint(x: -size.width, y: 46), size: size)
+    let layout = AnnotationLayout(
+      screen: visible, compact: Bar.compact(width: size.width, pinned: 0))
+    let local = CGRect(x: visible.midX - 60, y: visible.midY - 60, width: 120, height: 120)
+    check(
+      layout.preview(pixels: CGSize(width: 240, height: 240), anchor: local).frame
+        == local.insetBy(dx: -6, dy: -6), "Retina region at source position")
+    for f in [0.45, 0.79, 0.9, 0.91, 1.0] {
+      let area = CGRect(
+        x: visible.minX, y: visible.minY, width: size.width * f, height: size.height * f)
+      let preview = layout.preview(pixels: area.size, anchor: area)
+      let placement = layout.position(preview.frame)
+      let free =
+        placement.below ? placement.frame.minY - visible.minY : visible.maxY - placement.frame.maxY
+      check(
+        visible.contains(placement.frame)
+          && free >= (placement.below ? layout.belowSpace : layout.aboveSpace) - 0.01,
+        "external toolbar space at " + String(describing: f))
+      if f > 0.9 {
+        check(
+          abs(preview.frame.midX - visible.midX) < 1 && abs(preview.frame.midY - visible.midY) < 1
+            && preview.frame.height - 12 <= visible.height * 0.8 + 0.01,
+          "large capture centered within 80 percent")
+      }
+    }
+  }
+  let full = Editor(original, anchor: testScreen.frame)
+  full.show()
+  pump()
+  check(
+    abs(full.window.frame.midY - testScreen.visibleFrame.midY) <= 1
+      && abs(full.window.frame.midX - testScreen.visibleFrame.midX) <= 1
+      && full.paletteWindow.frame.maxY < full.window.frame.minY
+      && testScreen.visibleFrame.contains(full.paletteWindow.frame),
+    "centered preview and external toolbar")
+  for tool in [Tool.picker, .arrow, .text, .rect] {
+    full.choose(tool)
+    pump()
+    check(
+      !full.paletteWindow.frame.intersects(full.window.frame)
+        && testScreen.visibleFrame.contains(full.paletteWindow.frame),
+      "toolbar outside large image " + tool.rawValue)
+  }
+  full.close(restoreFocus: false)
+  controller.editor = e
+  let overlay = RegionSelector(screen: activeScreen())
+  let view = overlay.view
+  view.snapping = true
+  view.candidates = [
+    SnapWindow(id: 7, frame: CGRect(x: 15, y: 15, width: 120, height: 90)),
+    SnapWindow(id: 8, frame: CGRect(x: 0, y: 0, width: 230, height: 160)),
+  ]
+  view.hover(CGPoint(x: 20, y: 20))
+  check(view.hovered?.id == 7, "overlap selects front window")
+  view.hover(CGPoint(x: 145, y: 20))
+  check(view.hovered?.id == 8, "exposed window behind")
+  func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: view.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: overlay.window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+  var target: CaptureTarget?
+  view.onFinish = { target = $0 }
+  view.mouseDown(with: mouse(.leftMouseDown, 20, 20))
+  view.mouseUp(with: mouse(.leftMouseUp, 20, 20))
+  if case .window(let selected) = target {
+    check(selected.id == 7, "click captures selected window")
+  } else {
+    check(false, "click target")
+  }
+  view.mouseDown(with: mouse(.leftMouseDown, 20, 20))
+  view.mouseDragged(with: mouse(.leftMouseDragged, 110, 70))
+  view.mouseUp(with: mouse(.leftMouseUp, 110, 70))
+  if case .region(let box) = target {
+    check(box == CGRect(x: 20, y: 20, width: 90, height: 50), "drag overrides window")
+  } else {
+    check(false, "drag target")
+  }
+  view.snapping = false
+  view.hover(CGPoint(x: 20, y: 20))
+  check(view.hovered == nil, "manual selection only")
+  let live = RegionSelector(screen: testScreen)
+  live.view.snapping = true
+  live.view.loadWindows = { [SnapWindow(id: 9, frame: live.view.bounds)] }
+  var cancelled = false
+  live.onCancel = { cancelled = true }
+  live.begin()
+  pump()
+  check(
+    live.window.isKeyWindow && live.window.firstResponder === live.view,
+    "selector owns keyboard focus")
+  let middle = CGPoint(x: testScreen.frame.midX, y: testScreen.frame.midY)
+  check(
+    NSWindow.windowNumber(at: middle, belowWindowWithWindowNumber: 0) == live.window.windowNumber,
+    "highlight receives clicks")
+  func sendKey(_ code: UInt16) {
+    live.window.sendEvent(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: live.window.windowNumber,
+        context: nil, characters: code == 49 ? " " : "\u{1b}", charactersIgnoringModifiers: "",
+        isARepeat: false, keyCode: code)!)
+  }
+  sendKey(49)
+  check(!live.view.snapping && live.view.hovered == nil, "space enters manual region mode")
+  sendKey(49)
+  check(live.view.snapping, "space restores snap")
+  sendKey(53)
+  check(cancelled && !live.window.isVisible, "escape dismisses panel")
+  live.view.loadWindows = nil
+  for drag in [false, true] {
+    let panel = RegionSelector(screen: testScreen)
+    panel.view.snapping = true
+    let bounds = panel.view.bounds
+    panel.view.loadWindows = { [SnapWindow(id: 42, frame: bounds)] }
+    target = nil
+    panel.onFinish = { target = $0 }
+    panel.begin()
+    pump()
+    func dispatchMouse(_ type: NSEvent.EventType, _ p: CGPoint) {
+      panel.window.sendEvent(
+        NSEvent.mouseEvent(
+          with: type, location: panel.view.convert(p, to: nil),
+          modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: panel.window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+    }
+    let start = CGPoint(x: 200, y: 200)
+    let end = drag ? CGPoint(x: 300, y: 280) : start
+    dispatchMouse(.leftMouseDown, start)
+    if drag { dispatchMouse(.leftMouseDragged, end) }
+    dispatchMouse(.leftMouseUp, end)
+    switch target {
+    case .window(let w): check(!drag && w.id == 42, "panel click dispatch")
+    case .region(let r):
+      check(drag && r == CGRect(x: 200, y: 200, width: 100, height: 80), "panel drag dispatch")
+    default: check(false, "panel dispatch missed")
+    }
+    check(!panel.window.isVisible, "no leftover selection frame")
+  }
   let symbols =
     Tool.allCases.map(\.symbol)
     + "arrow-back-up arrow-forward-up eraser text-recognition language stack-2 hourglass-high pin download copy x bold trash alert-circle chevron-down"
     .components(separatedBy: " ")
   check(symbols.allSatisfy { ToolbarImages.load($0).isValid }, "toolbar icons")
+  func allPopups(_ v: NSView) -> [NSPopUpButton] {
+    if let p = v as? NSPopUpButton { return [p] }
+    return v.subviews.flatMap(allPopups)
+  }
   func findPopup(_ view: NSView) -> NSPopUpButton? {
     if let popup = view as? NSPopUpButton { return popup }
     for child in view.subviews { if let found = findPopup(child) { return found } }
@@ -224,12 +611,53 @@ func runChecks() {
     let w = controller.prefsWindow!
     check(w.frame.size == CGSize(width: 580, height: 520), "fit " + page.rawValue)
     capture(w.contentView!, page.rawValue)
+    if ProcessInfo.processInfo.environment["POINTO_CHECK_DIR"] != nil {
+      w.appearance = NSAppearance(named: .darkAqua)
+      pump()
+      capture(w.contentView!, page.rawValue + "-dark")
+      w.appearance = nil
+      pump()
+    }
+    if [.flows, .style].contains(page) {
+      let popups = allPopups(w.contentView!)
+      check(
+        popups.count == (page == .style ? 3 : 1)
+          && popups.allSatisfy { $0.frame.width >= 177 && $0.frame.width <= 179 },
+        "aligned controls " + page.rawValue)
+      if page == .style {
+        let edges = popups.map { $0.convert($0.bounds, to: w.contentView!).maxX }
+        check(edges.max()! - edges.min()! < 1, "aligned popup edges")
+      }
+    }
+    if page == .language {
+      let menu = findPopup(w.contentView!)!
+      check(
+        abs(menu.frame.width - 115) <= 1, "compact recognition menu matches system settings button")
+      check(menu.itemTitles == RecognitionMode.allCases.map(\.rawValue), "language menu")
+      for mode in RecognitionMode.allCases.reversed() {
+        menu.selectItem(withTitle: mode.rawValue)
+        menu.sendAction(menu.action, to: menu.target)
+        if mode == .chinese {
+          pump()
+          capture(w.contentView!, "language-chinese")
+        }
+        check(RecognitionMode.current == mode, "persist " + mode.rawValue)
+      }
+    }
     if page == .style {
       guard let popup = findPopup(w.contentView!) else {
         check(false, "missing popup")
         return
       }
       check(popup.itemTitles == Tool.allCases.map(\.rawValue), "all default tools")
+      pref.naming = .title
+      pref.autoRepeat = true
+      pref.repeatFolder = URL(fileURLWithPath: "/Users/Shared/Pointo")
+      pump()
+      capture(w.contentView!, "repeat")
+      pref.naming = .standard
+      pref.autoRepeat = false
+      pref.repeatFolder = nil
       for tool in Tool.allCases {
         popup.selectItem(withTitle: tool.rawValue)
         popup.sendAction(popup.action, to: popup.target)
@@ -279,6 +707,204 @@ func runChecks() {
   check(controller.pins.count == 1, "pin")
   controller.pins.first?.closePin()
   check(controller.pins.isEmpty, "pin closed")
+  check(
+    menu.items.first { $0.title == "延时截图" }?.submenu?.items.filter { !$0.isSeparatorItem }.map(
+      \.tag) == [23, 25, 30, 43, 45, 50], "timed menu")
+  var fires = 0
+  controller.startDelay(1) { fires += 1 }
+  controller.cancelDelay()
+  controller.startDelay(1) { fires += 1 }
+  RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.3))
+  check(
+    fires == 1 && controller.delayPanel == nil && controller.delayTimer == nil,
+    "countdown cancellation and completion")
+  let savedStylePrefs = defaults.data(forKey: "styles")
+  let savedInk = defaults.string(forKey: "ink")
+  let review = Editor(original)
+  controller.editor = review
+  review.show()
+  review.choose(.redact)
+  let priorInk = review.ink
+  review.apply { $0.color = "#1177AA" }
+  review.down(CGPoint(x: 100.4, y: 90.2), double: false)
+  review.drag(CGPoint(x: 180.1, y: 140.3), shift: false)
+  review.endDrag()
+  check(
+    review.ink == priorInk && pixel(review.output()!, 100, 90).hex == "#1177AA",
+    "custom solid mask color and independent drawing ink")
+  review.choose(.select)
+  review.down(CGPoint(x: 140, y: 110), double: false)
+  review.endDrag()
+  review.apply { $0.color = "#FFFFFF" }
+  check(pixel(review.output()!, 180, 140).hex == "#FFFFFF", "recolor selected mask")
+  review.action("撤销")
+  check(pixel(review.output()!, 180, 140).hex == "#1177AA", "undo mask recolor")
+  review.setCrop(CGRect(x: 160, y: 110, width: 520, height: 340))
+  review.choose(.text)
+  review.apply {
+    $0.color = "#333333"
+    $0.size = 24
+    $0.outline = false
+  }
+  review.down(CGPoint(x: 220, y: 155), double: false)
+  let longText = "你好，" + String(repeating: "哈哈", count: 13) + "最后一行"
+  let input = review.typing!
+  input.insertText(longText, replacementRange: NSRange(location: 0, length: 0))
+  let oldHeight = input.frame.height
+  func inputMouse(_ type: NSEvent.EventType, x: CGFloat) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: input.convert(CGPoint(x: x, y: 10), to: nil),
+      modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: review.window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+      pressure: 1)!
+  }
+  input.mouseDown(with: inputMouse(.leftMouseDown, x: input.bounds.width - 2))
+  input.mouseDragged(with: inputMouse(.leftMouseDragged, x: 250 * review.scale))
+  input.mouseUp(with: inputMouse(.leftMouseUp, x: 250 * review.scale))
+  pump()
+  check(
+    input.frame.height > oldHeight && abs(input.frame.width - 250 * review.scale) < 1,
+    "live text resize wraps CJK")
+  capture(review.window.contentView!, "inline")
+  review.finishText(true)
+  let beforeCrop = review.sheet.marks.last!
+  review.choose(.select)
+  review.down(CGPoint(x: beforeCrop.box.midX, y: beforeCrop.box.midY), double: false)
+  review.endDrag()
+  pump()
+  capture(review.window.contentView!, "text-grips")
+  let smaller = CGRect(x: 240, y: 140, width: 180, height: 155)
+  review.setCrop(smaller)
+  let afterCrop = review.sheet.marks.last!
+  check(
+    smaller.contains(afterCrop.box) && afterCrop.text == longText && afterCrop.box.height > 50,
+    "second crop keeps wrapped text")
+  let textPreview = review.output()!
+  if let dir = ProcessInfo.processInfo.environment["POINTO_CHECK_DIR"] {
+    try! png(textPreview)!.write(
+      to: URL(fileURLWithPath: dir).appendingPathComponent("wrapped.png"))
+  }
+  review.action("撤销")
+  check(review.sheet.marks.last == beforeCrop, "undo crop restores text geometry")
+  review.action("重做")
+  review.choose(.select)
+  review.down(CGPoint(x: afterCrop.box.midX, y: afterCrop.box.midY), double: false)
+  review.endDrag()
+  for scale: CGFloat in [0.5, 1, 2.5] {
+    let frame = afterCrop.selectionFrame(scale: scale)
+    check(
+      afterCrop.handles == [
+        CGPoint(x: frame.minX, y: frame.midY), CGPoint(x: frame.maxX, y: frame.midY),
+      ],
+      "text grips centered on selection sides at scale \(scale)")
+  }
+  let rightGrip = afterCrop.handles[1]
+  let textGripTarget = review.canvas.convert(
+    CGPoint(x: rightGrip.x * review.scale, y: rightGrip.y * review.scale),
+    to: review.window.contentView!)
+  check(
+    review.window.contentView!.hitTest(textGripTarget) === review.canvas,
+    "text handle reachable at crop edge")
+  review.down(afterCrop.handles[1], double: false)
+  review.drag(afterCrop.handles[1].offset(-40, 0), shift: false)
+  review.endDrag()
+  let resized = review.sheet.marks.last!
+  check(
+    resized.box.width == 140 && smaller.contains(resized.box) && resized.text == longText,
+    "drag text handle and fit height")
+  pump()
+  capture(review.window.contentView!, "resize")
+  review.down(CGPoint(x: resized.box.midX, y: resized.box.midY), double: true)
+  check(
+    review.typing?.string == longText && review.typing!.frame.width <= 140 * review.scale + 1,
+    "double click restores wrapped text")
+  review.finishText(false)
+  review.close(restoreFocus: false)
+  defaults.set(savedStylePrefs, forKey: "styles")
+  defaults.set(savedInk, forKey: "ink")
+  let p1 = Editor(original, name: "Review.png")
+  controller.editor = p1
+  p1.show()
+  pump()
+  let badge = p1.dimensions.contentView as! ExportBadge
+  check(badge.frame.width > 40 && badge.frame.height >= 15, "drag handle size")
+  capture(badge, "drag-label")
+  p1.choose(.lens)
+  p1.down(CGPoint(x: 0, y: 0), double: false)
+  p1.drag(CGPoint(x: 160, y: 120), shift: false)
+  p1.endDrag()
+  let magnified = p1.output()!
+  check(
+    pixel(magnified, 47, 60).g > 200 && pixel(original, 47, 60).g < 80,
+    "2x lens samples local pixels")
+  pump()
+  capture(p1.hosting!, "lens-tools")
+  p1.choose(.redact)
+  p1.down(CGPoint(x: 55, y: 40), double: false)
+  p1.drag(CGPoint(x: 65, y: 80), shift: false)
+  p1.endDrag()
+  check(pixel(p1.output()!, 40, 60).hex == "#333333", "lens preserves privacy cover")
+  p1.choose(.select)
+  p1.down(CGPoint(x: 20, y: 60), double: false)
+  p1.endDrag()
+  p1.down(CGPoint(x: 60, y: 50), double: false, additive: true)
+  check(p1.selected == [0, 1], "shift multi selection")
+  p1.down(CGPoint(x: 60, y: 50), double: false)
+  p1.drag(CGPoint(x: 100, y: 80), shift: false)
+  p1.endDrag()
+  check(
+    p1.sheet.marks[0].a == CGPoint(x: 40, y: 30) && p1.sheet.marks[1].a == CGPoint(x: 95, y: 70),
+    "group move")
+  p1.apply { $0.color = "#398AFF" }
+  check(p1.sheet.marks.allSatisfy { $0.style.color == "#398AFF" }, "group style")
+  p1.remove()
+  check(p1.sheet.marks.isEmpty, "group deletion")
+  p1.action("撤销")
+  check(p1.sheet.marks.count == 2, "undo group deletion")
+  let point = CGPoint(x: 170, y: 140)
+  let focus = p1.imagePoint(point)
+  p1.setZoom(3, at: point)
+  check(p1.imagePoint(point).distance(focus) < 0.01, "zoom around cursor")
+  p1.moveView(CGPoint(x: -200, y: -100))
+  check(
+    p1.imagePoint(.zero).x > 0 && p1.output()!.width == original.width,
+    "pan independent from output")
+  p1.setZoom(1)
+  check(p1.pan == .zero, "zoom reset")
+  p1.setCrop(CGRect(x: 15, y: 10, width: 330, height: 250))
+  do {
+    let url = try badge.prepare()
+    check(
+      readImage(url)?.width == 330 && url.lastPathComponent == "Review.png",
+      "drag exports named cropped PNG")
+    badge.complete(success: false)
+    check(!FileManager.default.fileExists(atPath: url.path), "cancelled drag cleanup")
+  } catch { check(false, "drag export") }
+  check(RecentEdit.shared.current == nil, "recovery disabled by default")
+  pref.allowRecovery = true
+  RecentEdit.shared.remember(p1, lifetime: 0.03)
+  pump()
+  check(RecentEdit.shared.current == nil, "draft expires")
+  p1.testPasteboard = pb
+  p1.copy(true)
+  controller.invoke(13)
+  check(
+    controller.editor?.sheet == p1.sheet
+      && controller.editor?.renderer.image.width == original.width,
+    "restore editable original and crop")
+  pref.allowRecovery = false
+  check(RecentEdit.shared.current == nil, "disable clears draft")
+  controller.editor!.action("固定")
+  let reviewPin = controller.pins.last!
+  controller.invoke(4)
+  check(!reviewPin.panel.isVisible, "hide pins")
+  controller.invoke(4)
+  check(reviewPin.panel.isVisible, "show pins")
+  reviewPin.performItem(reviewPin.menu!.item(withTag: 3)!)
+  check(
+    controller.editor?.sheet == p1.sheet && controller.pins.isEmpty,
+    "pin opens editable annotations")
+  controller.editor?.close(restoreFocus: false)
   let editors = NSHashTable<Editor>.weakObjects()
   let screen = activeScreen().visibleFrame
   let small = original.cropping(to: CGRect(x: 0, y: 0, width: 54, height: 48))!

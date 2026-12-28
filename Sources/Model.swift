@@ -4,6 +4,7 @@ import CoreImage
 enum Tool: String, CaseIterable, Codable {
   case select = "选择"
   case pen = "手绘"
+  case highlight = "荧光笔"
   case line = "线条"
   case arrow = "箭头"
   case rect = "矩形"
@@ -12,27 +13,32 @@ enum Tool: String, CaseIterable, Codable {
   case text = "文字"
   case number = "编号"
   case blur = "模糊"
+  case mosaic = "马赛克"
+  case redact = "实色遮挡"
   case picker = "取色"
   case measure = "标尺"
-  static let lines: [Tool] = [.line, .arrow], shapes: [Tool] = [.rect, .round, .oval]
+  case lens = "放大镜"
+  static let lines: [Tool] = [.line, .arrow], shapes: [Tool] = [.rect, .round, .oval, .lens]
   var symbol: String {
     switch self {
     case .select: return "pointer-2"
-    case .pen: return "pencil"
+    case .pen, .highlight: return "pencil"
     case .line: return "slash"
     case .arrow: return "arrow-up-right"
     case .rect: return "square"
     case .round: return "rectangle"
-    case .oval: return "oval-vertical"
+    case .oval, .lens: return "oval-vertical"
     case .text: return "square-letter-t"
     case .number: return "circle-number-1"
-    case .blur: return "matrix"
+    case .blur, .mosaic, .redact: return "matrix"
     case .picker: return "color-picker"
     case .measure: return "ruler-2"
     }
   }
   var isLine: Bool { Self.lines.contains(self) || self == .measure }
-  var isShape: Bool { Self.shapes.contains(self) || self == .blur }
+  var isPen: Bool { self == .pen || self == .highlight }
+  var isMask: Bool { self == .blur || self == .mosaic || self == .redact }
+  var isShape: Bool { Self.shapes.contains(self) || isMask }
 }
 let palette = ["#FF494D", "#FF952B", "#398AFF", "#333333", "#CCCCCC", "#FFFFFF"]
 struct RGB {
@@ -76,7 +82,7 @@ struct RGB {
 }
 struct Style: Codable, Equatable {
   var color = palette[0], width: CGFloat = 4, size: CGFloat = 24, fill = false, bold = false,
-    outline = true, strength = 2
+    outline = true, strength = 2, opacity: CGFloat? = nil
 }
 extension CGPoint {
   func distance(_ p: CGPoint) -> CGFloat { hypot(x - p.x, y - p.y) }
@@ -85,10 +91,55 @@ extension CGPoint {
 struct Mark: Equatable {
   var tool: Tool, style: Style, a: CGPoint, b: CGPoint, points: [CGPoint] = [], text = "",
     number = 1
+  // Widths and font sizes are in original image pixels, independent of editor zoom.
+  var textWidth: CGFloat?
+  var fittedSize: CGFloat?
+  var fontSize: CGFloat { fittedSize ?? style.size }
+  private static let textOptions: NSString.DrawingOptions = [
+    .usesLineFragmentOrigin, .usesFontLeading,
+  ]
+  func measureText(width: CGFloat) -> CGSize {
+    let result = (text as NSString).boundingRect(
+      with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude),
+      options: Self.textOptions, attributes: attributes)
+    return CGSize(width: ceil(result.width), height: ceil(result.height))
+  }
+  mutating func fitText(in area: CGRect) {
+    guard tool == .text, area.width > 0, area.height > 0 else { return }
+    fittedSize = nil
+    let width = min(area.width, max(1, textWidth ?? measureText(width: area.width).width + 1))
+    textWidth = width
+    // Prefer wrapping and moving up. Reduce type only when the entire crop is too short.
+    func fits(_ size: CGSize) -> Bool { size.height <= area.height && size.width <= width }
+    if !fits(measureText(width: width)) {
+      var lo: CGFloat = 0.5
+      var hi = style.size
+      for _ in 0..<10 {
+        let mid = (lo + hi) / 2
+        fittedSize = mid
+        if fits(measureText(width: width)) { lo = mid } else { hi = mid }
+      }
+      fittedSize = lo
+    }
+    let height = measureText(width: width).height
+    a.x = max(area.minX, min(a.x, area.maxX - width))
+    a.y = max(area.minY, min(a.y, area.maxY - height))
+  }
+  mutating func resizeText(left: Bool, to x: CGFloat, in area: CGRect) {
+    let minimum = min(area.width, max(16, style.size + 2))
+    if left {
+      let right = box.maxX
+      a.x = max(area.minX, min(right - minimum, x))
+      textWidth = right - a.x
+    } else {
+      textWidth = max(minimum, min(x, area.maxX) - a.x)
+    }
+    fitText(in: area)
+  }
   var attributes: [NSAttributedString.Key: Any] {
     let ink = RGB(style.color)
     var at: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: style.size, weight: style.bold ? .bold : .regular),
+      .font: NSFont.systemFont(ofSize: fontSize, weight: style.bold ? .bold : .regular),
       .foregroundColor: ink.color,
     ]
     if style.outline {
@@ -103,8 +154,10 @@ struct Mark: Equatable {
       let h = style.size
       let w = max(h, h * 0.43 * CGFloat(String(number).count) + h * 0.36)
       return CGRect(x: a.x - w / 2, y: a.y - h / 2, width: w, height: h)
-    case .text: return CGRect(origin: a, size: (text as NSString).size(withAttributes: attributes))
-    case .pen:
+    case .text:
+      let width = textWidth ?? ceil((text as NSString).size(withAttributes: attributes).width) + 1
+      return CGRect(x: a.x, y: a.y, width: width, height: measureText(width: width).height)
+    case .pen, .highlight:
       return points.reduce(CGRect(origin: a, size: .zero)) {
         $0.union(CGRect(origin: $1, size: .zero))
       }
@@ -113,16 +166,24 @@ struct Mark: Equatable {
         x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
   }
+  func selectionFrame(scale: CGFloat) -> CGRect {
+    // Keep the text frame sides on the same x coordinates as the resize grips.
+    box.insetBy(dx: tool == .text ? 0 : -3 / scale, dy: -3 / scale)
+  }
   var handles: [CGPoint] {
+    if tool == .text {
+      let r = box
+      return [CGPoint(x: r.minX, y: r.midY), CGPoint(x: r.maxX, y: r.midY)]
+    }
     if tool.isLine { return [a, b] }
     guard tool.isShape else { return [] }
     return [a, CGPoint(x: a.x, y: b.y), b, CGPoint(x: b.x, y: a.y)]
   }
   func hit(_ p: CGPoint, _ t: CGFloat) -> Bool {
     let margin = t + style.width / 2
-    if tool.isLine || tool == .pen {
+    if tool.isLine || tool.isPen {
       var start = a
-      for end in tool == .pen ? points : [b] {
+      for end in tool.isPen ? points : [b] {
         let x = end.x - start.x
         let y = end.y - start.y
         let f = max(
@@ -133,12 +194,13 @@ struct Mark: Equatable {
       return false
     }
     let r = box
-    if tool == .oval {
+    if tool == .oval || tool == .lens {
       let d = hypot((p.x - r.midX) / max(1, r.width / 2), (p.y - r.midY) / max(1, r.height / 2))
-      return (style.fill && d < 1) || abs(1 - d) * min(r.width, r.height) / 2 <= margin
+      return ((style.fill || tool == .lens) && d < 1)
+        || abs(1 - d) * min(r.width, r.height) / 2 <= margin
     }
     return r.insetBy(dx: -margin, dy: -margin).contains(p)
-      && (!tool.isShape || style.fill || tool == .blur
+      && (!tool.isShape || style.fill || tool.isMask
         || !r.insetBy(dx: margin, dy: margin).contains(p))
   }
   mutating func move(_ dx: CGFloat, _ dy: CGFloat, in bounds: CGRect) {
@@ -198,7 +260,10 @@ struct Mark: Equatable {
         ? NSBezierPath(ovalIn: r) : NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
       shape.lineWidth = w
       if style.fill { shape.fill() } else { shape.stroke() }
-    case .pen:
+    case .pen, .highlight:
+      if tool == .highlight {
+        c.color.withAlphaComponent(style.opacity ?? 0.38).set()
+      }
       path.move(to: a)
       for p in points { path.line(to: p) }
       if points.count <= 1 {
@@ -251,14 +316,31 @@ struct Mark: Equatable {
     case .number:
       NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
       label(String(number), a, style.size * 0.59, c.contrast)
-    case .text: (text as NSString).draw(at: a, withAttributes: attributes)
+    case .text:
+      (text as NSString).draw(with: r, options: Self.textOptions, attributes: attributes)
     default: break
     }
   }
 }
 struct Sheet: Equatable {
+  var crop: CGRect?
   var marks: [Mark] = []
   var next = 1
+  mutating func moveGroup(
+    _ indices: [Int], from original: Sheet, by delta: CGPoint, within bounds: CGRect
+  ) {
+    var dx = delta.x
+    var dy = delta.y
+    for i in indices {
+      let r = original.marks[i].box
+      dx = max(bounds.minX - r.maxX + 1, min(dx, bounds.maxX - r.minX - 1))
+      dy = max(bounds.minY - r.maxY + 1, min(dy, bounds.maxY - r.minY - 1))
+    }
+    for i in indices {
+      marks[i] = original.marks[i]
+      marks[i].move(dx, dy, in: bounds)
+    }
+  }
   mutating func renumber(from start: Int) {
     next = start
     for i in marks.indices where marks[i].tool == .number {
@@ -292,25 +374,48 @@ final class Renderer {
   private struct Patch {
     let rect: CGRect
     let strength: Int
+    let tool: Tool
     let image: CGImage
     var cost: Int { image.bytesPerRow * image.height }
   }
   private var patches: [Patch] = []
   private(set) var blurBytes = 0
 
-  private func blurred(_ rect: CGRect, strength: Int) -> CGImage? {
-    if let cached = patches.first(where: { $0.rect == rect && $0.strength == strength }) {
-      return cached.image
-    }
+  private func pixelated(_ rect: CGRect, step: Int) -> CGImage? {
+    let w = max(1, Int(rect.width) / step)
+    let h = max(1, Int(rect.height) / step)
+    guard let input = image.cropping(to: rect),
+      let bitmap = CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    bitmap.interpolationQuality = .high
+    bitmap.draw(input, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return bitmap.makeImage()
+  }
+
+  private func gaussian(_ rect: CGRect, strength: Int) -> CGImage? {
     let sigma = CGFloat(6 * strength)
-    // Keep surrounding pixels for the Gaussian kernel, including at display edges.
     let input = rect.insetBy(dx: -4 * sigma, dy: -4 * sigma).intersection(bounds)
     guard let crop = image.cropping(to: input) else { return nil }
     let filter = CIImage(cgImage: crop).clampedToExtent().applyingGaussianBlur(sigma: Double(sigma))
     let output = CGRect(
       x: rect.minX - input.minX, y: input.maxY - rect.maxY, width: rect.width, height: rect.height)
-    guard let result = context.createCGImage(filter, from: output) else { return nil }
-    let patch = Patch(rect: rect, strength: strength, image: result)
+    return context.createCGImage(filter, from: output)
+  }
+
+  private func maskImage(_ rect: CGRect, tool: Tool, strength: Int) -> CGImage? {
+    if let cached = patches.first(where: {
+      $0.rect == rect && $0.tool == tool && $0.strength == strength
+    }) {
+      return cached.image
+    }
+    guard
+      let result = tool == .mosaic
+        ? pixelated(rect, step: strength * 10) : gaussian(rect, strength: strength)
+    else { return nil }
+    let patch = Patch(rect: rect, strength: strength, tool: tool, image: result)
     let budget = 8 * 1024 * 1024
     if patch.cost <= budget {
       while blurBytes + patch.cost > budget || patches.count >= 32 {
@@ -334,18 +439,19 @@ final class Renderer {
       cg.draw(bitmap, in: CGRect(origin: .zero, size: rect.size), byTiling: false)
       cg.restoreGState()
     }
-    if !patches.isEmpty && !marks.contains(where: { $0.tool == .blur }) {
+    if !patches.isEmpty && !marks.contains(where: { $0.tool == .blur || $0.tool == .mosaic }) {
       patches.removeAll()
       blurBytes = 0
     }
     draw(image, in: bounds)
-    for m in marks where m.tool == .blur {
+    for m in marks where m.tool == .blur || m.tool == .mosaic {
       let rect = m.box.integral.intersection(bounds)
       guard !rect.isEmpty, rect.intersects(cg.boundingBoxOfClipPath) else { continue }
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(rect: m.box).addClip()
-      if let blur = blurred(rect, strength: m.style.strength) {
+      if let blur = maskImage(rect, tool: m.tool, strength: m.style.strength) {
         cg.setBlendMode(.copy)
+        if m.tool == .mosaic { cg.interpolationQuality = .none }
         draw(blur, in: rect)
       } else {
         NSColor.black.setFill()
@@ -353,7 +459,32 @@ final class Renderer {
       }
       NSGraphicsContext.restoreGraphicsState()
     }
-    for m in marks where m.tool != .blur { m.draw(in: bounds) }
+    for m in marks
+    where m.tool == .lens && !m.box.isEmpty && m.box.intersects(cg.boundingBoxOfClipPath) {
+      let path = NSBezierPath(ovalIn: m.box)
+      let factor = CGFloat(max(2, min(4, m.style.strength)))
+      cg.saveGState()
+      path.addClip()
+      cg.translateBy(x: m.box.midX, y: m.box.midY)
+      cg.scaleBy(x: factor, y: factor)
+      cg.translateBy(x: -m.box.midX, y: -m.box.midY)
+      // Magnify the masked base only. Never sample through a privacy cover.
+      paint(marks.filter { $0.tool.isMask })
+      cg.restoreGState()
+      RGB(m.style.color).color.setStroke()
+      path.lineWidth = m.style.width
+      path.stroke()
+    }
+    for m in marks where !m.tool.isMask && m.tool != .lens { m.draw(in: bounds) }
+    // Always cover the entire pixel, even at fractional drag coordinates.
+    for m in marks where m.tool == .redact {
+      cg.saveGState()
+      cg.setBlendMode(.copy)
+      cg.setShouldAntialias(false)
+      cg.setFillColor(RGB(m.style.color).color.cgColor)
+      cg.fill(m.box.integral)
+      cg.restoreGState()
+    }
   }
   func output(_ marks: [Mark]) -> CGImage? {
     if marks.isEmpty { return image }

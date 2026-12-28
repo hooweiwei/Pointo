@@ -2,11 +2,21 @@ import SwiftUI
 import Translation
 import Vision
 
-func recognize(_ image: CGImage) throws -> String {
+enum RecognitionMode: String, CaseIterable {
+  case automatic = "自动识别"
+  case chinese = "简体中文优先"
+  case english = "英语优先"
+
+  static var current: Self {
+    Self(rawValue: defaults.string(forKey: "recognitionMode") ?? "") ?? .automatic
+  }
+}
+
+func recognize(_ image: CGImage, mode: RecognitionMode = .current) throws -> String {
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
-  request.automaticallyDetectsLanguage = true
-  request.recognitionLanguages = ["zh-Hans", "en-US"]
+  request.automaticallyDetectsLanguage = mode == .automatic
+  request.recognitionLanguages = mode == .english ? ["en-US", "zh-Hans"] : ["zh-Hans", "en-US"]
   try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
   return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
     separator: "\n")
@@ -45,9 +55,10 @@ final class TextService: NSObject, NSWindowDelegate {
     invalidate()
     editor = owner
     let id = token
+    let mode = RecognitionMode.current
     present("正在本机识别文字…", ready: false)
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let result = Result { try recognize(cg) }
+      let result = Result { try recognize(cg, mode: mode) }
       DispatchQueue.main.async {
         guard let self, self.token == id else { return }
         switch result {

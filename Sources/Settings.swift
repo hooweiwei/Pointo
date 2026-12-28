@@ -5,6 +5,7 @@ enum Page: String, CaseIterable {
   case general = "通用设置"
   case keys = "快捷键"
   case style = "标注与保存"
+  case language = "识别与翻译"
   case flows = "快捷指令"
   case about = "关于"
   var symbol: String {
@@ -12,6 +13,7 @@ enum Page: String, CaseIterable {
     case .general: return "gearshape"
     case .keys: return "keyboard"
     case .style: return "pencil.tip"
+    case .language: return "text.viewfinder"
     case .flows: return "square.2.layers.3d"
     case .about: return "info.circle"
     }
@@ -24,21 +26,37 @@ extension View {
   }
 }
 
-struct InitialToolPopup: NSViewRepresentable {
-  @Binding var selection: Tool
+private enum FolderChoice: String, CaseIterable {
+  case last = "上次使用的文件夹"
+  case choose = "指定文件夹…"
+}
+private let optionWidth: CGFloat = 178
+struct SettingsPopup<Option: RawRepresentable & CaseIterable>: NSViewRepresentable
+where Option.RawValue == String {
+  @Binding var selection: Option
+  let label: String
+  var fixedWidth: CGFloat? = nil
   final class Coordinator: NSObject {
-    var selection: Binding<Tool>
-    init(_ selection: Binding<Tool>) { self.selection = selection }
+    var selection: Binding<Option>
+    init(_ selection: Binding<Option>) { self.selection = selection }
     @objc func changed(_ sender: NSPopUpButton) {
-      guard let title = sender.titleOfSelectedItem, let tool = Tool(rawValue: title) else { return }
+      guard let title = sender.titleOfSelectedItem, let tool = Option(rawValue: title) else {
+        return
+      }
       selection.wrappedValue = tool
+      sender.selectItem(withTitle: selection.wrappedValue.rawValue)
     }
   }
   func makeCoordinator() -> Coordinator { Coordinator($selection) }
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context)
+    -> CGSize?
+  {
+    CGSize(width: fixedWidth ?? max(optionWidth, nsView.intrinsicContentSize.width), height: 24)
+  }
   func makeNSView(context: Context) -> NSPopUpButton {
     let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-    popup.addItems(withTitles: Tool.allCases.map(\.rawValue))
-    popup.setAccessibilityLabel("新图默认工具")
+    popup.addItems(withTitles: Option.allCases.map(\.rawValue))
+    popup.setAccessibilityLabel(label)
     popup.target = context.coordinator
     popup.action = #selector(Coordinator.changed(_:))
     return popup
@@ -48,6 +66,53 @@ struct InitialToolPopup: NSViewRepresentable {
     popup.selectItem(withTitle: selection.rawValue)
   }
 }
+private struct AddFlowPopup: NSViewRepresentable {
+  let choices: [Flow]
+  let loading: Bool
+  final class Coordinator: NSObject {
+    @objc func picked(_ sender: NSPopUpButton) {
+      if let flow = sender.selectedItem?.representedObject as? Flow { Flows.shared.add(flow) }
+    }
+  }
+  func makeCoordinator() -> Coordinator { Coordinator() }
+  func makeNSView(context: Context) -> NSPopUpButton {
+    let popup = NSPopUpButton(frame: .zero, pullsDown: true)
+    popup.autoenablesItems = false
+    popup.setAccessibilityLabel("添加快捷指令")
+    popup.target = context.coordinator
+    popup.action = #selector(Coordinator.picked(_:))
+    return popup
+  }
+  func updateNSView(_ popup: NSPopUpButton, context: Context) {
+    popup.removeAllItems()
+    popup.addItem(withTitle: "＋ 添加快捷指令")
+    for item in choices {
+      let row = NSMenuItem(title: item.name, action: nil, keyEquivalent: "")
+      row.representedObject = item
+      popup.menu?.addItem(row)
+    }
+    if choices.isEmpty {
+      popup.addItem(withTitle: loading ? "正在读取…" : "没有可添加的快捷指令")
+      popup.lastItem?.isEnabled = false
+    }
+  }
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context)
+    -> CGSize?
+  {
+    CGSize(width: optionWidth, height: 24)
+  }
+}
+
+struct PublishedRelease: Decodable {
+  let tag_name: String
+  var version: String? {
+    let text = tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name
+    let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 3, parts.allSatisfy({ UInt($0) != nil }) else { return nil }
+    return text
+  }
+}
+
 struct SettingsView: View {
   @ObservedObject var p = Preferences.shared
   @ObservedObject var flows = Flows.shared
@@ -59,6 +124,8 @@ struct SettingsView: View {
   @State var folder = defaults.url(forKey: "folder")
   @State var fixed = defaults.bool(forKey: "fixedFolder")
   @State var message = ""
+  @State private var checking = false
+  @State private var updateAvailable = false
   var body: some View {
     VStack(spacing: 0) {
       VStack(spacing: 0) {
@@ -74,7 +141,7 @@ struct SettingsView: View {
                 Image(systemName: tab.symbol).font(.system(size: 19)).frame(height: 22)
                 Text(tab.rawValue)
               }
-              .frame(width: 96, height: 56).contentShape(Rectangle()).background(
+              .frame(width: 84, height: 56).contentShape(Rectangle()).background(
                 RoundedRectangle(cornerRadius: 8).fill(
                   page == tab ? Color.primary.opacity(0.08) : .clear)
               ).foregroundStyle(page == tab ? Color.accentColor : Color.primary)
@@ -82,20 +149,23 @@ struct SettingsView: View {
           }
         }.padding(.bottom, 10)
       }.frame(maxWidth: .infinity).background(
-        Color.white.opacity(colorScheme == .dark ? 0.055 : 0.5))
+        colorScheme == .dark ? Color.white.opacity(0.055) : Color(white: 0.95))
       Divider().frame(height: 1)
       ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: page == .general || page == .style ? 8 : 12) {
           switch page {
           case .general: general
           case .keys: keys
           case .style: styles
+          case .language: language
           case .flows: workflow
           case .about: about
           }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(
+          .vertical, page == .general || page == .style ? 12 : 20)
       }.id(page)
-    }.background(Color(nsColor: .windowBackgroundColor)).ignoresSafeArea()
+    }.background(colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : Color.white)
+      .ignoresSafeArea()
       .font(.system(size: 13, weight: .regular))
       .toggleStyle(.switch)
       .onReceive(
@@ -118,9 +188,12 @@ struct SettingsView: View {
     setting(title, note) { Toggle(title, isOn: binding) }
   }
   func card<V: View>(@ViewBuilder _ content: () -> V) -> some View {
-    VStack(alignment: .leading, spacing: 11) { content() }.padding(14).frame(
-      maxWidth: .infinity, alignment: .leading
-    ).background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+    VStack(alignment: .leading, spacing: page == .general || page == .style ? 6 : 11) { content() }
+      .padding(
+        .horizontal, 14
+      ).padding(.vertical, page == .general || page == .style ? 8 : 14).frame(
+        maxWidth: .infinity, alignment: .leading
+      ).background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
   }
   func description(_ title: String, _ note: String) -> some View {
     VStack(alignment: .leading, spacing: 4) {
@@ -178,16 +251,31 @@ struct SettingsView: View {
     }
     Text("截图并标注").settingsTitle()
     card {
-      setting("屏幕录制权限", allowed ? "已允许框选截图。" : "未授权。仍可手动打开文件或标注剪贴板图片。") {
+      setting("屏幕录制权限", allowed ? "已允许截图。" : "未授权。仍可手动打开文件或标注剪贴板图片。") {
         Button("打开系统设置…") { openSettings("Privacy_ScreenCapture") }
       }
+      Divider()
+      switchRow("自动吸附窗口", "单击截取高亮窗口，拖动自由框选。按空格临时切换。", $p.snapWindows)
+      Divider()
+      switchRow("允许恢复上次截图", "含遮挡前原图和标注。保留 10 分钟，关闭或退出即清除。", $p.allowRecovery)
     }
     Text("软件更新").settingsTitle()
     card {
-      setting("当前版本", "Pointo \(appVersion)") {
-        Button("检查更新…") { checkUpdate() }
+      setting("当前版本  ·  Pointo \(appVersion)") {
+        Button(checking ? "正在检查…" : "检查更新…") { checkUpdate() }.disabled(checking)
       }
-      if !message.isEmpty { Text(message).settingsNote() }
+      if !message.isEmpty {
+        HStack {
+          Text(message).settingsNote()
+          Spacer()
+          if updateAvailable,
+            let raw = Bundle.main.object(forInfoDictionaryKey: "PointoGitHubURL") as? String,
+            let url = URL(string: raw + "/releases/latest")
+          {
+            Link("查看新版 ↗", destination: url)
+          }
+        }
+      }
     }
   }
   func checkUpdate() {
@@ -197,20 +285,24 @@ struct SettingsView: View {
       message = "本地构建未配置发布地址。"
       return
     }
-    message = "正在检查…"
-    URLSession.shared.dataTask(with: url) { data, _, _ in
-      let version = data.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }?[
-        "version"]
-      DispatchQueue.main.async {
-        if let version {
-          message =
-            version.compare(appVersion, options: .numeric) == .orderedDescending
-            ? "发现新版本 \(version)" : "已是最新版本"
-        } else {
-          message = "无法获取版本信息，请稍后重试。"
-        }
+    checking = true
+    updateAvailable = false
+    message = ""
+    Task { @MainActor in
+      defer { checking = false }
+      do {
+        let request = URLRequest(
+          url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+          let version = try JSONDecoder().decode(PublishedRelease.self, from: data).version
+        else { throw URLError(.cannotParseResponse) }
+        updateAvailable = version.compare(appVersion, options: .numeric) == .orderedDescending
+        message = updateAvailable ? "发现新版本 \(version)" : "已是最新版本"
+      } catch {
+        message = "无法获取版本信息，请稍后重试。"
       }
-    }.resume()
+    }
   }
   @ViewBuilder var keys: some View {
     Picker("", selection: $group) {
@@ -228,6 +320,8 @@ struct SettingsView: View {
         ForEach(
           [
             "拷贝并关闭|↩", "拷贝图片|⌘C", "另存图片|⌘S", "撤销 / 重做|⌘Z / ⇧⌘Z", "删除选中标注|Delete", "取消或关闭|Esc",
+            "多选 / 全选标注|⇧ 单击 / ⌘A", "放大 / 缩小 / 适应画布|⌘+ / ⌘− / ⌘0", "平移视图|空格 + 拖动",
+            "拖出 PNG|拖动图片上方尺寸标签",
             "文字换行|⇧↩", "设置|⌘,",
           ], id: \.self
         ) { s in
@@ -265,7 +359,8 @@ struct SettingsView: View {
                 p.warning = ""
                 p.recording = p.recording == n ? nil : n
               } label: {
-                Text(p.recording == n ? "请按键…" : p.keys[n] ?? "录制…").frame(minWidth: 72)
+                Text(p.recording == n ? "请按键…" : p.keys[n] ?? "录制…").frame(
+                  minWidth: group == 0 ? 96 : 72)
               }
               .accessibilityLabel("录制" + n)
               Button {
@@ -288,40 +383,108 @@ struct SettingsView: View {
       }
     }
   }
+  @ViewBuilder var language: some View {
+    Text("文字识别（OCR）").settingsTitle()
+    card {
+      setting("识别引擎", "在本机离线识别带标注的图片。") { Text("Apple Vision") }
+      Divider()
+      setting("识别语言", "默认自动检测，优先识别简体中文和英语。") {
+        SettingsPopup(selection: $p.recognition, label: "识别语言", fixedWidth: 115)
+      }
+    }
+    Text("文本翻译").settingsTitle()
+    card {
+      setting("翻译引擎", "在系统翻译浮层中选择目标语言。") { Text("macOS 翻译") }
+      Divider()
+      setting("离线语言包", "在「语言与地区」中管理翻译语言和设备端模式。") {
+        Button("打开系统设置 ↗") { openSettings("language") }
+      }
+    }
+    if #available(macOS 14.4, *) {
+      Text("默认翻译可能将文字发送给 Apple。离线使用请下载两种语言并启用设备端模式。").settingsNote()
+    } else {
+      Text("内置翻译浮层需要 macOS 14.4。当前系统可选中识别结果，查看右键菜单中的翻译选项。").settingsNote()
+    }
+  }
+  func chooseRepeatFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.directoryURL = p.repeatFolder ?? folder
+    panel.prompt = "选择并开启自动保存"
+    if panel.runModal() == .OK, let url = panel.url {
+      p.repeatFolder = url
+      p.autoRepeat = true
+    }
+  }
   @ViewBuilder var styles: some View {
     Text("标注").settingsTitle()
     card {
       setting("新图默认工具") {
-        InitialToolPopup(selection: $p.initial).frame(width: 120, height: 24)
+        SettingsPopup(selection: $p.initial, label: "新图默认工具")
       }
       Divider()
-      switchRow("记住标注样式", "下次打开图片时沿用上次的颜色、线宽和字号。", $p.remember)
+      switchRow("记住标注样式", "", $p.remember)
     }
     Text("保存").settingsTitle()
     card {
       setting("默认保存位置", fixed ? folder?.path ?? "" : "") {
-        Menu(fixed ? "指定文件夹" : "上次使用的文件夹") {
-          Button("上次使用的文件夹") {
-            fixed = false
-            defaults.set(false, forKey: "fixedFolder")
-          }
-          Button("指定文件夹…") {
-            let pane = NSOpenPanel()
-            pane.canChooseDirectories = true
-            pane.canChooseFiles = false
-            pane.canCreateDirectories = true
-            if pane.runModal() == .OK, let url = pane.url {
-              folder = url
-              fixed = true
-              defaults.set(true, forKey: "fixedFolder")
-              defaults.set(url, forKey: "folder")
-            }
-          }
-        }.fixedSize()
+        SettingsPopup(
+          selection: Binding<FolderChoice>(
+            get: { fixed ? .choose : .last },
+            set: { option in
+              if option == .last {
+                fixed = false
+                defaults.set(false, forKey: "fixedFolder")
+              } else {
+                let pane = NSOpenPanel()
+                pane.canChooseDirectories = true
+                pane.canChooseFiles = false
+                pane.canCreateDirectories = true
+                pane.directoryURL = folder
+                if pane.runModal() == .OK, let url = pane.url {
+                  folder = url
+                  fixed = true
+                  defaults.set(true, forKey: "fixedFolder")
+                  defaults.set(url, forKey: "folder")
+                }
+              }
+            }), label: "默认保存位置")
       }
       Divider()
-      setting("文件名示例", "保存和拷贝图片时使用相同的命名规则。") {
-        Text(makeName()).monospacedDigit()
+      setting("截图命名", p.naming == .title ? "标题可能含隐私，分享前请检查文件名。" : "") {
+        SettingsPopup(selection: $p.naming, label: "截图命名")
+      }
+      Text(p.naming.filename(Date(), app: "Safari", title: "订单详情")).settingsNote()
+    }
+    Text("重复上次截图区域").settingsTitle()
+    card {
+      switchRow(
+        "自动保存", "仅重复截图时直接保存 PNG，跳过标注，不修改剪贴板。",
+        Binding(
+          get: { p.autoRepeat },
+          set: { value in
+            if value && p.repeatFolder == nil { chooseRepeatFolder() } else { p.autoRepeat = value }
+          }))
+      if p.autoRepeat {
+        Divider()
+        setting(p.repeatFolder.map { "保存到  ·  " + $0.lastPathComponent } ?? "自动保存位置") {
+          Button("选择文件夹…") { chooseRepeatFolder() }.help(p.repeatFolder?.path ?? "未选择")
+        }
+      }
+      Divider()
+      setting("全局快捷键") {
+        HStack {
+          Button("重置区域") {
+            RepeatArea.last = nil
+            notice("下次重复截图时重新框选")
+          }
+          Button(p.keys["重复上次截图区域"] ?? "设置快捷键…") {
+            group = 0
+            page = .keys
+          }
+        }
       }
     }
   }
@@ -379,17 +542,9 @@ struct SettingsView: View {
         Divider()
       }
       HStack {
-        Menu {
-          if flows.available.allSatisfy({ v in flows.items.contains { $0.id == v.id } }) {
-            Text(flows.loading ? "正在读取…" : "没有可添加的快捷指令")
-          }
-          ForEach(flows.available.filter { v in !flows.items.contains(where: { $0.id == v.id }) }) {
-            v in Button(v.name) { flows.add(v) }
-          }
-        } label: {
-          Label("添加快捷指令", systemImage: "plus").labelStyle(.titleAndIcon)
-        }
-        .fixedSize()
+        AddFlowPopup(
+          choices: flows.available.filter { v in !flows.items.contains { $0.id == v.id } },
+          loading: flows.loading)
         Spacer()
         Button("打开快捷指令 ↗") {
           NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Shortcuts.app"))

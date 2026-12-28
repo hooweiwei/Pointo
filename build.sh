@@ -11,6 +11,11 @@ compile_arch() {
   swiftc -swift-version 5 -target "$1-apple-macos14.0" -O Sources/*.swift -o "$2"
 }
 cp -R Resources/Kubai Resources/Tabler "$app/Contents/Resources/"
+glyphs="$app/Contents/Resources/Hugeicons"
+cp -R Resources/Hugeicons "$glyphs"
+for asset in line shape rectangle arrow-up-right master-arrow-up-right round-rectangle oval zoom-in-area bold alert-circle trash; do
+  [[ -s "$glyphs/$asset.svg" ]] || { echo "Missing Hugeicons/$asset.svg" >&2; exit 1; }
+done
 cp Info.plist "$app/Contents/"
 for asset in Resources/*.(icns|png|pdf)(N); do cp "$asset" "$app/Contents/Resources/"; done
 cp UI/PointoIcons/{Pointo-Mist-v2.icns,PointoV2Template.svg} "$app/Contents/Resources/"
