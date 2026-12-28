@@ -12,11 +12,15 @@ enum RecognitionMode: String, CaseIterable {
   }
 }
 
-func recognize(_ image: CGImage, mode: RecognitionMode = .current) throws -> String {
+func recognitionRequest(_ mode: RecognitionMode) -> VNRecognizeTextRequest {
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.automaticallyDetectsLanguage = mode == .automatic
   request.recognitionLanguages = mode == .english ? ["en-US", "zh-Hans"] : ["zh-Hans", "en-US"]
+  return request
+}
+func recognize(_ image: CGImage, mode: RecognitionMode = .current) throws -> String {
+  let request = recognitionRequest(mode)
   try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
   return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
     separator: "\n")

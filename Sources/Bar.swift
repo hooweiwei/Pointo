@@ -187,8 +187,14 @@ struct Bar: View {
   func tool(_ t: Tool, _ glyph: MainGlyph) -> some View {
     icon(
       glyph.image, t == .select ? "选择 · 拖动边框节点裁剪，双击边框还原" : t.rawValue, prefs.keys[t.rawValue] ?? "",
-      grouped: glyph.grouped, active: editor.tool == t
-    ) { editor.choose(t) }
+      grouped: glyph.grouped, active: editor.tool == t || (t == .number && editor.numbering)
+    ) {
+      if t == .number, editor.tool.supportsNumbering, NSEvent.modifierFlags.contains(.shift) {
+        editor.toggleNumbering()
+      } else {
+        editor.choose(t)
+      }
+    }
   }
   @ViewBuilder var drawing: some View {
     tool(.select, .select)
@@ -269,7 +275,7 @@ struct Bar: View {
       chip("\(Int((editor.zoom*100).rounded()))%") { editor.setZoom(1) }.help("适应画布 ⌘0")
       chip("＋") { editor.setZoom(editor.zoom * 1.25) }.help("放大 ⌘+")
       divider
-      Text("⇧ 多选 · 空格拖动平移").font(.system(size: 11)).padding(.horizontal, 6)
+      Text("拖空白处移动窗口 · ⇧ 多选 · 放大后空格拖动平移").font(.system(size: 11)).padding(.horizontal, 6)
       if editor.sheet.crop != nil {
         divider
         chip("还原裁剪") { editor.setCrop(editor.renderer.bounds) }
@@ -288,6 +294,9 @@ struct Bar: View {
           }
         }
       }
+      divider
+      chip(editor.privacyTask == nil ? "一键隐私遮挡" : "取消识别") { editor.scanPrivacy() }
+        .help("在本机识别邮箱、长号码、人脸和条码，生成可编辑的实色遮挡。分享前请检查遗漏。")
       divider
       if kind == .redact {
         colors
@@ -381,6 +390,12 @@ struct Bar: View {
         }
         if kind.isShape { chip("填充", style.fill) { editor.apply { $0.fill.toggle() } } }
       }
+    }
+    if kind.supportsNumbering && editor.selection == nil {
+      divider
+      chip(editor.numbering ? "联动编号 · \(editor.sheet.next)" : "联动编号", editor.numbering) {
+        editor.toggleNumbering()
+      }.help("在每个新标记的起点自动编号。也可按住 ⇧ 点编号切换。")
     }
     if editor.selection != nil {
       divider

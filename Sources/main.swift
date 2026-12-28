@@ -58,6 +58,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   var status: NSStatusItem?
   var prefsWindow: NSWindow?
   var pins = [Pin]()
+  var scrolling: ScrollSession?
   var selector: RegionSelector?
   var previous: NSRunningApplication?
   var capturing = false
@@ -68,6 +69,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
     cleanCache()
+    UpdateChecker.shared.schedule()
     if !defaults.bool(forKey: "migrated") {
       if let old = defaults.persistentDomain(forName: "com.weiwei.macshotlite"),
         old["hasShownGuide"] != nil
@@ -175,7 +177,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     func command(_ tag: Int) {
       guard let action = globalActions.first(where: { $0.tag == tag }) else { return }
       let title =
-        tag == 4 ? (pins.contains { $0.panel.isVisible } ? "隐藏全部贴图" : "显示全部贴图") : action.title
+        tag == 4
+        ? (pins.contains { $0.panel.isVisible } ? "隐藏全部贴图" : "显示全部贴图") : commandLabel(action.title)
       let conflict = prefs.failures.contains(action.title)
       add(
         title + (conflict ? "（热键冲突）" : ""), action.icon, tag,
@@ -183,11 +186,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
     command(0)
     command(11)
+    if scrolling != nil {
+      add("完成长截图", "checkmark.circle", 16)
+      add("取消长截图", "xmark.circle", 17)
+    } else {
+      command(16)
+    }
     command(12)
     if delayTimer != nil {
-      add("取消延时截图", "xmark.circle", 15)
+      add("取消延迟截图", "xmark.circle", 15)
     } else {
-      let parent = menu.addItem(withTitle: "延时截图", action: nil, keyEquivalent: "")
+      let parent = menu.addItem(withTitle: "延迟截图", action: nil, keyEquivalent: "")
       parent.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
       let sub = NSMenu()
       parent.submenu = sub
@@ -206,22 +215,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     menu.addItem(.separator())
     command(1)
     command(2)
-    add("打开图片…", "folder", 3, "⌘O")
+    add("标注访达图片", "folder", 3, "⌘O")
     if prefs.allowRecovery && RecentEdit.shared.current != nil {
       add("重新编辑上次截图", "clock.arrow.circlepath", 13)
     }
     if editor != nil { add("返回标注", "pencil", 5) }
     menu.addItem(.separator())
-    add("快捷键…", "keyboard", 6)
-    add("管理快捷指令…", "square.2.layers.3d", 7)
-    add("设置…", "gearshape", 8, "⌘,")
-    add("关于 Pointo", "info.circle", 9)
+    add("快捷键", "keyboard", 6)
+    add("管理快捷指令", "square.2.layers.3d", 7)
+    if let version = UpdateChecker.shared.available {
+      add("查看新版 Pointo " + version + "…", "arrow.down.circle", 18)
+    }
+    add("设置", "gearshape", 8, "⌘,")
+    add("关于Pointo", "info.circle", 9)
     menu.addItem(.separator())
     if !pins.isEmpty { command(4) }
     if pins.contains(where: { $0.panel.ignoresMouseEvents }) {
       add("关闭全部贴图的鼠标穿透", "cursorarrow", 14)
     }
-    add("退出 Pointo", "power", 10, "⌘Q")
+    add("退出Pointo", "power", 10, "⌘Q")
   }
   @objc func menuAction(_ i: NSMenuItem) { invoke(i.tag) }
   func rememberApp() {
@@ -238,6 +250,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   }
   func invoke(_ i: Int) {
     guard NSApp.modalWindow == nil, selector == nil, !capturing else { return }
+    if let scrolling, i != 10 {
+      if i == 17 {
+        scrolling.cancel()
+      } else if i == 16 {
+        scrolling.finish()
+      } else {
+        notice("请先完成或取消长截图")
+      }
+      return
+    }
     if i == 15 {
       cancelDelay()
       return
@@ -252,6 +274,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     case 23, 25, 30: capture(delay: i - 20)
     case 43, 45, 50: capture(fullScreen: true, delay: i - 40)
     case 0: capture()
+    case 18:
+      if let url = UpdateChecker.shared.releasePage { NSWorkspace.shared.open(url) }
+    case 16: capture(long: true)
     case 11: capture(fullScreen: true)
     case 12: capture(repeating: true)
     case 1, 2:

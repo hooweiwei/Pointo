@@ -31,6 +31,7 @@ enum CaptureTarget {
 }
 
 final class SelectionView: NSView {
+  var long = false
   var candidates: [SnapWindow] = []
   var snapping = false
   var hovered: SnapWindow?
@@ -70,24 +71,26 @@ final class SelectionView: NSView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    NSColor.black.withAlphaComponent(0.35).setFill()
-    let path = NSBezierPath(rect: bounds)
+    // Keep one alpha step for WindowServer hit testing, including outside the hint.
+    NSColor.black.withAlphaComponent(1.0 / 255).setFill()
+    bounds.fill(using: .copy)
     let highlight = selectionRect ?? (dragged ? nil : hovered?.frame.intersection(bounds))
     if let r = highlight {
-      // WindowServer passes clicks through fully transparent pixels of borderless windows.
-      NSColor.black.withAlphaComponent(0.01).setFill()
-      NSBezierPath(rect: r).fill()
-      NSColor.black.withAlphaComponent(0.35).setFill()
-      path.append(NSBezierPath(rect: r))
-      path.windingRule = .evenOdd
-    }
-    path.fill()
-    if let r = highlight {
+      if dragged {
+        let path = NSBezierPath(rect: bounds)
+        path.append(NSBezierPath(rect: r))
+        path.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.35).setFill()
+        path.fill()
+      }
       ScreenshotOutline.color.setStroke()
       let border = NSBezierPath(rect: r)
       border.lineWidth = 2
       border.stroke()
-      let label = dragged ? "\(Int(r.width)) × \(Int(r.height))" : "单击截窗口 · 拖动框选 · 空格关闭吸附 · Esc 取消"
+      let label =
+        dragged
+        ? "\(Int(r.width)) × \(Int(r.height))"
+        : (long ? "单击选窗口 · 拖动框选正文" : "单击截窗口 · 拖动框选") + " · 空格关闭吸附 · Esc 取消"
       let attrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 12, weight: .medium),
         .foregroundColor: NSColor.white,
@@ -102,15 +105,18 @@ final class SelectionView: NSView {
       ).fill()
       (label as NSString).draw(at: pt, withAttributes: attrs)
     } else {
-      let label = snapping ? "拖动框选 · 单击截窗口 · Esc 取消" : "拖动框选 · 空格开启窗口吸附 · Esc 取消"
+      let label = (long ? "框选滚动正文" : "拖动框选") + (snapping ? " · 单击选窗口" : " · 空格开启窗口吸附") + " · Esc 取消"
       let attrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 14, weight: .medium),
         .foregroundColor: NSColor.white,
       ]
       let size = (label as NSString).size(withAttributes: attrs)
-      (label as NSString).draw(
-        at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
-        withAttributes: attrs)
+      let text = CGRect(
+        x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width,
+        height: size.height)
+      NSColor.black.withAlphaComponent(0.78).setFill()
+      NSBezierPath(roundedRect: text.insetBy(dx: -16, dy: -11), xRadius: 12, yRadius: 12).fill()
+      (label as NSString).draw(at: text.origin, withAttributes: attrs)
     }
   }
 
@@ -126,6 +132,10 @@ final class SelectionView: NSView {
     if let startPoint, let currentPoint, startPoint.distance(currentPoint) >= 4 { dragged = true }
     needsDisplay = true
   }
+  private func accept(_ window: SnapWindow) {
+    // Scrolling samples the visible display region instead of a single still window.
+    onFinish?(long ? .region(window.frame.intersection(bounds)) : .window(window))
+  }
   override func mouseUp(with event: NSEvent) {
     currentPoint = convert(event.locationInWindow, from: nil)
     if let r = selectionRect {
@@ -133,7 +143,7 @@ final class SelectionView: NSView {
     } else if !dragged, let startPoint, let currentPoint, startPoint.distance(currentPoint) < 4,
       let hovered
     {
-      onFinish?(.window(hovered))
+      accept(hovered)
     } else {
       // A short click on empty space should leave manual selection ready to drag.
       startPoint = nil
@@ -156,7 +166,7 @@ final class SelectionView: NSView {
       if let r = selectionRect {
         onFinish?(.region(r))
       } else if !dragged, let hovered {
-        onFinish?(.window(hovered))
+        accept(hovered)
       }
     } else {
       super.keyDown(with: event)
@@ -222,7 +232,9 @@ final class RegionSelector: NSObject, NSWindowDelegate {
 // MARK: - 主控制器（菜单栏 + 热键 + 截图）
 
 extension AppController {
-  func capture(fullScreen: Bool = false, repeating: Bool = false, delay: Int = 0) {
+  func capture(
+    long: Bool = false, fullScreen: Bool = false, repeating: Bool = false, delay: Int = 0
+  ) {
     guard CGPreflightScreenCaptureAccess() else {
       if CGRequestScreenCaptureAccess() == false,
         pointoAlert("截图需要屏幕录制权限", "也可以使用系统截屏，再从 Pointo 菜单手动打开图片。", ["打开系统设置", "取消"]) == 0
@@ -260,6 +272,7 @@ extension AppController {
       return
     }
     let s = RegionSelector(screen: screen)
+    s.view.long = long
     s.view.snapping = prefs.snapWindows
     s.view.loadWindows = { SnapWindow.candidates(display: CGDisplayBounds(displayID)) }
     selector = s
@@ -270,7 +283,12 @@ extension AppController {
     s.onFinish = { [weak self] region in
       guard let self else { return }
       self.selector = nil
-      if repeating, case .window(let candidate) = region {
+      if long, case .region(let rect) = region {
+        let session = ScrollSession()
+        self.scrolling = session
+        self.restore()
+        session.start(rect, screen: screen, id: displayID)
+      } else if repeating, case .window(let candidate) = region {
         let rect = candidate.frame.intersection(CGRect(origin: .zero, size: screen.frame.size))
         self.take(.region(rect), on: screen, id: displayID, repeating: true)
       } else {

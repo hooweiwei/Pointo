@@ -37,6 +37,7 @@ enum Tool: String, CaseIterable, Codable {
   }
   var isLine: Bool { Self.lines.contains(self) || self == .measure }
   var isPen: Bool { self == .pen || self == .highlight }
+  var supportsNumbering: Bool { isPen || isLine || Self.shapes.contains(self) || self == .text }
   var isMask: Bool { self == .blur || self == .mosaic || self == .redact }
   var isShape: Bool { Self.shapes.contains(self) || isMask }
 }
@@ -340,6 +341,10 @@ struct Sheet: Equatable {
       marks[i] = original.marks[i]
       marks[i].move(dx, dy, in: bounds)
     }
+  }
+  mutating func addNumber(_ badge: Mark) {
+    marks.append(badge)
+    next += 1
   }
   mutating func renumber(from start: Int) {
     next = start

@@ -4,11 +4,23 @@ import SwiftUI
 let globalActions = [
   (title: "截图并标注", icon: "rectangle.dashed", tag: 0),
   (title: "全屏截图并标注", icon: "display", tag: 11),
+  (title: "滚动长截图", icon: "rectangle.portrait.and.arrow.forward", tag: 16),
   (title: "重复上次截图区域", icon: "repeat", tag: 12),
   (title: "标注剪贴板图片", icon: "doc.on.doc", tag: 1),
   (title: "固定剪贴板图片", icon: "pin", tag: 2),
   (title: "显示或隐藏全部贴图", icon: "pin.slash", tag: 4),
 ]
+// Titles stored in existing keyboard preferences remain stable across menu copy changes.
+func commandLabel(_ name: String) -> String {
+  switch name {
+  case "截图并标注": return "自定义截图"
+  case "全屏截图并标注": return "全屏截图"
+  case "重复上次截图区域": return "重复上次截图"
+  case "标注剪贴板图片": return "标注剪切板图片"
+  case "固定剪贴板图片": return "固定剪切板图片"
+  default: return name
+  }
+}
 let globalCommands = globalActions.map(\.title)
 let editorCommands = Tool.allCases.map(\.rawValue) + ["识别文字", "翻译", "固定", "快捷指令"]
 let builtins = [
@@ -106,7 +118,7 @@ final class Preferences: ObservableObject {
         DispatchQueue.main.async {
           let p = Preferences.shared
           if p.recording != nil {
-            p.warning = "此组合已用于「\(globalCommands[index])」"
+            p.warning = "此组合已用于「\(commandLabel(globalCommands[index]))」"
             return
           }
           controller.invoke(globalActions[index].tag)
@@ -162,7 +174,7 @@ final class Preferences: ObservableObject {
         return
       }
       if let other = keys.first(where: { $0.key != name && $0.value == k }) {
-        warning = "已用于「\(other.key)」"
+        warning = "已用于「\(commandLabel(other.key))」"
         return
       }
       if keys[name] != k || failures.contains(name) {

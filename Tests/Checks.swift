@@ -65,6 +65,219 @@ func runChecks() {
   base.setFillColor(NSColor.red.cgColor)
   base.fill(CGRect(x: 0, y: 400, width: 60, height: 120))
   let original = base.makeImage()!
+  let now = Date()
+  check(
+    UpdateChecker.remaining(since: nil, now: now) == 0
+      && UpdateChecker.remaining(since: now.addingTimeInterval(-60), now: now) == 86340
+      && UpdateChecker.remaining(since: now.addingTimeInterval(-90000), now: now) == 0,
+    "daily update schedule and overdue restart")
+  check(
+    PrivacyScan.ranges("邮箱 demo@example.org 电话 138-0000-0000").count == 2
+      && PrivacyScan.ranges("11010119900101123X").count == 1
+      && PrivacyScan.ranges("1234 5678 9012 3456").count == 1
+      && PrivacyScan.ranges("Pointo 1.2.0").isEmpty, "privacy patterns")
+  let doc = CGContext(
+    data: nil, width: 128, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  for y in 0..<600 {
+    doc.setFillColor(
+      red: CGFloat((y * 97) % 251) / 250, green: CGFloat((y * 13) % 239) / 238, blue: 0.7, alpha: 1)
+    doc.fill(CGRect(x: 0, y: y, width: 128, height: 1))
+  }
+  let page = doc.makeImage()!
+  let stitch = ScrollStitch()
+  func feed(_ top: Int) -> ScrollStitch.Step {
+    try! stitch.append(page.cropping(to: CGRect(x: 0, y: top, width: 128, height: 200))!)
+  }
+  check(
+    feed(0) == .added && feed(0) == .still && feed(60) == .added && feed(30) == .mismatch
+      && feed(400) == .mismatch && stitch.height == 260,
+    "scroll rejects reverse and disjoint views")
+  check(
+    feed(180) == .added && feed(300) == .added && feed(400) == .added && stitch.height == 600
+      && stitch.thumbnail() != nil && png(stitch.image()!) == png(page),
+    "scroll recovers and stitches every pixel once")
+  check(
+    ScrollStitch.match(
+      Array(repeating: 7, count: 120 * 64), Array(repeating: 8, count: 120 * 64)) == nil,
+    "ambiguous blank content never stitched")
+  // A stationary header, footer, sidebar and transient scroll indicator must
+  // neither vote on displacement nor invalidate the last successful frame.
+  func viewport(_ offset: Int, indicator: Bool = false) -> CGImage {
+    let ctx = CGContext(
+      data: nil, width: 256, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(gray: 0.8, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: 256, height: 300))
+    for y in stride(from: 0, to: 300, by: 12) {
+      ctx.setFillColor(gray: 0.1, alpha: 1)
+      ctx.fill(CGRect(x: 5, y: y, width: 60, height: 6))
+    }
+    ctx.draw(
+      page.cropping(to: CGRect(x: 0, y: offset, width: 128, height: 170))!,
+      in: CGRect(x: 74, y: 40, width: 128, height: 170))
+    if indicator {
+      ctx.setFillColor(gray: 0.2, alpha: 1)
+      ctx.fill(CGRect(x: 236, y: 100, width: 4, height: 64))
+    }
+    return ctx.makeImage()!
+  }
+  let sticky = ScrollStitch()
+  func scroll(_ pos: Int, indicator: Bool = false) -> ScrollStitch.Step {
+    try! sticky.append(viewport(pos, indicator: indicator))
+  }
+  check(
+    scroll(0) == .added && scroll(3, indicator: true) == .added && scroll(3) == .still,
+    "small scroll with fixed chrome and fading scrollbar")
+  check(
+    scroll(50) == .added && scroll(132) == .added && scroll(230) == .added && sticky.height == 530,
+    "continuous scroll with static sidebar")
+  let body = sticky.image()!.cropping(to: CGRect(x: 74, y: 90, width: 128, height: 400))!
+  check(
+    png(body) == png(page.cropping(to: CGRect(x: 0, y: 0, width: 128, height: 400))!),
+    "moving body preserves every row across fixed headers")
+  check(
+    ScrollStitch.heightLimit(width: 800) == 30000 && ScrollStitch.heightLimit(width: 1920) == 12500
+      && ScrollStitch.heightLimit(width: 3840) == 6250, "height budget follows source width")
+  let backward = ScrollStitch()
+  for pos in [230, 132, 50, 3, 0] {
+    let result = try! backward.append(viewport(pos), upward: true)
+    check(result == .added, "prepend earlier messages at " + String(pos))
+  }
+  let older = backward.image()!.cropping(to: CGRect(x: 74, y: 90, width: 128, height: 400))!
+  check(png(older) == png(body), "scrolling up and down preserves identical message order")
+  var pace = ScrollPacer()
+  check(
+    pace.observe(.added, at: 0) == .wait && pace.observe(.still, at: 0.1) == .wait
+      && pace.observe(.still, at: 0.2) == .advance && pace.observe(.still, at: 0.5) == .wait
+      && pace.observe(.still, at: 1.6) == .pause, "no queued wheel events at page boundary")
+  check(
+    pace.observe(.added, at: 2) == .wait && pace.observe(.mismatch, at: 2.5) == .wait
+      && pace.observe(.still, at: 2.55) == .wait && pace.observe(.still, at: 2.8) == .advance,
+    "auto scroll waits for a settled seam")
+  let paired = Editor(original)
+  controller.editor = paired
+  paired.show()
+  paired.choose(.arrow)
+  paired.sheet.next = 7
+  paired.toggleNumbering()
+  pump()
+  capture(paired.hosting!, "linked-initial")
+  let origin = CGPoint(x: 160, y: 110)
+  paired.down(origin, double: false)
+  paired.drag(CGPoint(x: 400, y: 145), shift: false)
+  paired.endDrag()
+  pump()
+  capture(paired.hosting!, "linked")
+  check(
+    paired.sheet.marks.map(\.tool) == [.arrow, .number] && paired.sheet.marks.last?.a == origin
+      && paired.sheet.marks.last?.number == 7 && paired.sheet.next == 8,
+    "linked badge shares arrow origin and configured sequence")
+  paired.action("撤销")
+  check(
+    paired.sheet.marks.isEmpty && paired.sheet.next == 7,
+    "undo removes both marks and restores sequence")
+  paired.action("重做")
+  paired.choose(.rect)
+  paired.down(origin, double: false)
+  paired.endDrag()
+  check(paired.sheet.marks.count == 2 && paired.sheet.next == 8, "empty shapes consume no number")
+  paired.down(CGPoint(x: 450, y: 180), double: false)
+  paired.drag(CGPoint(x: 625, y: 320), shift: false)
+  paired.endDrag()
+  check(
+    paired.sheet.next == 9 && paired.sheet.marks.last?.number == 8,
+    "switching tools continues linked numbers")
+  paired.choose(.text)
+  let labelPoint = CGPoint(x: 200, y: 300)
+  paired.down(labelPoint, double: false)
+  paired.finishText(false)
+  check(paired.sheet.next == 9, "cancelled text consumes no number")
+  paired.down(labelPoint, double: false)
+  paired.typing?.string = "重点内容"
+  paired.finishText(true)
+  check(
+    paired.sheet.next == 10 && paired.sheet.marks.last?.a == labelPoint
+      && !paired.sheet.marks[4].box.intersects(paired.sheet.marks[5].box),
+    "text leaves space beside number")
+  paired.beginText(4)
+  paired.typing?.string = "补充说明"
+  paired.finishText(true)
+  check(
+    paired.sheet.next == 10 && paired.sheet.marks.count == 6,
+    "editing text never adds another number")
+  pump()
+  capture(paired.canvas, "paired-canvas")
+  paired.choose(.select)
+  paired.down(origin, double: false)
+  paired.drag(CGPoint(x: 118, y: 110), shift: false)
+  paired.endDrag()
+  check(
+    paired.sheet.next == 10 && paired.sheet.marks.count == 6, "moving a badge preserves numbering")
+  paired.choose(.arrow)
+  paired.down(CGPoint(x: 350, y: 350), double: false)
+  paired.drag(CGPoint(x: 390, y: 390), shift: false)
+  let escape = NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+    windowNumber: paired.window.windowNumber, context: nil, characters: "\u{1b}",
+    charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)!
+  check(
+    paired.handle(escape) && paired.sheet.next == 10 && paired.sheet.marks.count == 6,
+    "cancelled linked drag restores badge and counter")
+  paired.choose(.number)
+  paired.down(origin, double: false)
+  paired.choose(.arrow)
+  check(!paired.numbering && paired.sheet.next == 11, "standalone numbering remains available")
+  paired.close(restoreFocus: false)
+  let sample = Editor(original)
+  controller.editor = sample
+  sample.show()
+  sample.choose(.select)
+  pump()
+  let oldFrame = sample.window.frame
+  func windowMouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: CGPoint(x: x, y: 80), modifierFlags: [], timestamp: 0,
+      windowNumber: sample.window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+      pressure: 1)!
+  }
+  sample.canvas.mouseDown(with: windowMouse(.leftMouseDown, 100))
+  sample.canvas.mouseDragged(with: windowMouse(.leftMouseDragged, 120))
+  sample.canvas.mouseUp(with: windowMouse(.leftMouseUp, 100))
+  pump()
+  check(
+    abs(sample.window.frame.minX - oldFrame.minX - 20) < 1 && !sample.dirty
+      && !sample.paletteWindow.frame.intersects(sample.window.frame),
+    "move editor without editing or covering image")
+  sample.setCrop(CGRect(x: 100, y: 40, width: 800, height: 400))
+  sample.applyPrivacy([
+    CGRect(x: 10, y: 20, width: 40, height: 50), CGRect(x: 100, y: 200, width: 160, height: 55),
+  ])
+  check(
+    sample.sheet.marks.first?.a == CGPoint(x: 110, y: 60)
+      && sampleRGB(sample.output()!, x: 25, y: 30)?.hex == "#333333",
+    "opaque privacy covers with crop offset")
+  sample.action("撤销")
+  check(sample.sheet.marks.isEmpty && sample.sheet.crop != nil, "undo privacy as one group")
+  sample.choose(.text)
+  sample.apply {
+    $0.size = 36
+    $0.color = "#333333"
+    $0.outline = false
+  }
+  sample.down(CGPoint(x: 160, y: 100), double: false)
+  sample.typing?.string = "demo@example.com"
+  sample.finishText(true)
+  sample.choose(.blur)
+  sample.scanPrivacy()
+  let scanLimit = Date().addingTimeInterval(45)
+  while sample.privacyTask != nil && Date() < scanLimit { pump() }
+  check(
+    sample.sheet.marks.contains { $0.tool == .redact && $0.box.contains(CGPoint(x: 220, y: 120)) },
+    "Vision detects synthetic email with top-left coordinates")
+  sample.close(restoreFocus: false)
   let e = Editor(original)
   controller.editor = e
   e.show()
@@ -429,12 +642,17 @@ func runChecks() {
     "shortcut identifier")
   let menu = NSMenu()
   controller.menuNeedsUpdate(menu)
-  check(menu.items.first?.title == "截图并标注" && menu.size.width >= 220, "status menu")
+  check(menu.items.first?.title == "自定义截图" && menu.size.width >= 220, "status menu")
   check(
     menu.items.split(whereSeparator: { $0.isSeparatorItem }).map { $0.map(\.tag) } == [
-      [0, 11, 12, 0], [1, 2, 3, 5], [6, 7, 8, 9], [10],
-    ] && menu.items[1].title == "全屏截图并标注",
+      [0, 11, 16, 12, 0], [1, 2, 3, 5], [6, 7, 8, 9], [10],
+    ] && menu.items[1].title == "全屏截图",
     "capture and clipboard commands")
+  check(
+    menu.items.filter { !$0.isSeparatorItem && $0.tag != 5 }.map(\.title) == [
+      "自定义截图", "全屏截图", "滚动长截图", "重复上次截图", "延迟截图", "标注剪切板图片", "固定剪切板图片", "标注访达图片", "快捷键", "管理快捷指令",
+      "设置", "关于Pointo", "退出Pointo",
+    ], "renamed menu retains actions")
   let release = try! JSONDecoder().decode(
     PublishedRelease.self, from: Data(#"{"tag_name":"v1.0.10","assets":[]}"#.utf8))
   check(
@@ -524,6 +742,17 @@ func runChecks() {
   } else {
     check(false, "drag target")
   }
+  view.long = true
+  view.candidates = [SnapWindow(id: 3, frame: CGRect(x: -25, y: 0, width: 200, height: 160))]
+  view.mouseDown(with: mouse(.leftMouseDown, 20, 20))
+  view.mouseUp(with: mouse(.leftMouseUp, 20, 20))
+  if case .region(let r) = target {
+    check(
+      r == CGRect(x: 0, y: 0, width: 175, height: 160),
+      "long capture snaps to visible window region")
+  } else {
+    check(false, "missing snapped scroll region")
+  }
   view.snapping = false
   view.hover(CGPoint(x: 20, y: 20))
   check(view.hovered == nil, "manual selection only")
@@ -553,6 +782,22 @@ func runChecks() {
   check(!live.view.snapping && live.view.hovered == nil, "space enters manual region mode")
   sendKey(49)
   check(live.view.snapping, "space restores snap")
+  sendKey(49)
+  pump()
+  capture(live.view, "manual-prompt")
+  sendKey(49)
+  live.view.long = true
+  sendKey(49)
+  pump()
+  let outsideHint = CGPoint(x: middle.x - 190, y: middle.y - 180)
+  check(
+    !live.view.snapping
+      && NSWindow.windowNumber(at: outsideHint, belowWindowWithWindowNumber: 0)
+        == live.window.windowNumber,
+    "long capture manual mode accepts clicks outside hint")
+  capture(live.view, "long-prompt")
+  sendKey(49)
+  check(live.view.snapping, "long capture space restores snap")
   sendKey(53)
   check(cancelled && !live.window.isVisible, "escape dismisses panel")
   live.view.loadWindows = nil
@@ -708,7 +953,7 @@ func runChecks() {
   controller.pins.first?.closePin()
   check(controller.pins.isEmpty, "pin closed")
   check(
-    menu.items.first { $0.title == "延时截图" }?.submenu?.items.filter { !$0.isSeparatorItem }.map(
+    menu.items.first { $0.title == "延迟截图" }?.submenu?.items.filter { !$0.isSeparatorItem }.map(
       \.tag) == [23, 25, 30, 43, 45, 50], "timed menu")
   var fires = 0
   controller.startDelay(1) { fires += 1 }

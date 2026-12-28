@@ -262,6 +262,7 @@ final class Canvas: NSView {
   }
   override func mouseExited(with e: NSEvent) { owner?.loupe.orderOut(nil) }
   var hand = false
+  private var windowGrip: CGPoint?
   private var panStart: CGPoint?
   override func keyUp(with e: NSEvent) {
     if e.keyCode == 49 { hand = false } else { super.keyUp(with: e) }
@@ -284,13 +285,31 @@ final class Canvas: NSView {
     }
   }
   override func mouseDown(with e: NSEvent) {
+    windowGrip = nil
+    panStart = nil
     if hand, let owner, owner.zoom > 1 {
       panStart = convert(e.locationInWindow, from: nil).offset(-owner.pan.x, -owner.pan.y)
       return
     }
-    owner?.down(point(e), double: e.clickCount > 1, additive: e.modifierFlags.contains(.shift))
+    guard let owner else { return }
+    let additive = e.modifierFlags.contains(.shift)
+    if hand {
+      windowGrip = e.locationInWindow
+      return
+    }
+    let wasTyping = owner.typing != nil
+    owner.down(point(e), double: e.clickCount > 1, additive: additive)
+    if owner.tool == .select, !wasTyping, !additive, owner.selection == nil, owner.typing == nil {
+      windowGrip = e.locationInWindow
+    }
   }
   override func mouseDragged(with e: NSEvent) {
+    if let windowGrip, let window {
+      let p = window.convertPoint(toScreen: e.locationInWindow)
+      window.setFrameOrigin(p.offset(-windowGrip.x, -windowGrip.y))
+      owner?.layout()
+      return
+    }
     if let panStart {
       owner?.moveView(convert(e.locationInWindow, from: nil).offset(-panStart.x, -panStart.y))
       return
@@ -298,6 +317,7 @@ final class Canvas: NSView {
     owner?.drag(point(e), shift: e.modifierFlags.contains(.shift))
   }
   override func mouseUp(with e: NSEvent) {
+    windowGrip = nil
     panStart = nil
     owner?.endDrag()
   }
@@ -366,6 +386,27 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   var captureArea: RepeatArea?
   private var lastAppliedArea: RepeatArea?
   var pen: Tool = .pen, mask: Tool = .blur
+  @Published private(set) var linkedNumbers = false
+  var numbering: Bool { linkedNumbers && tool.supportsNumbering }
+  func toggleNumbering() {
+    guard tool.supportsNumbering, before == nil else { return }
+    finishText(true)
+    linkedNumbers.toggle()
+    window.makeFirstResponder(canvas)
+    refresh()
+  }
+
+  private func badge(at point: CGPoint) -> Mark {
+    var style = styles[Tool.number.rawValue] ?? Style()
+    style.color = ink
+    var badge = Mark(tool: .number, style: style, a: point, b: point, number: sheet.next)
+    let box = badge.box
+    let area = cropRect
+    badge.a.x = max(area.minX + box.width / 2, min(point.x, area.maxX - box.width / 2))
+    badge.a.y = max(area.minY + box.height / 2, min(point.y, area.maxY - box.height / 2))
+    badge.b = badge.a
+    return badge
+  }
   let outline = ScreenshotOutline()
   var cropRect: CGRect { sheet.crop ?? renderer.bounds }
   var tool: Tool = .arrow, last: Tool = .arrow, line: Tool = .arrow, shape: Tool = .round
@@ -380,6 +421,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   var sampled: RGB?, format = "HEX", pixels: CGImage?
   private var sampleRect = CGRect.zero
   var styles: [String: Style] = [:], ink = palette[0]
+  var privacyTask: Task<Void, Never>?
   var ocr = TextService()
   var refreshQueued = false
   var hosting: NSHostingView<Bar>?
@@ -610,6 +652,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     if tool != .picker { last = tool }
     selection = nil
     tool = next
+    if next == .number && linkedNumbers { linkedNumbers = false }
     sampled = nil
     loupe.orderOut(nil)
     pixels = nil
@@ -706,10 +749,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       if sheet.marks.contains(where: { $0.tool == .number && $0.number == mark.number }) {
         notice("已有编号 \(mark.number)")
       }
-      mutate {
-        $0.marks.append(mark)
-        $0.next += 1
-      }
+      mutate { $0.addNumber(mark) }
       return
     }
     if tool.isPen { mark.points = [p] }
@@ -774,6 +814,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         || (m.tool.isShape && min(m.box.width, m.box.height) < 1)
     {
       sheet = old
+    } else if numbering, selection == nil, sheet.marks.count == old.marks.count + 1 {
+      let number = badge(at: start)
+      history.sheet.addNumber(number)
     }
     history.commit(old)
     refresh()
@@ -787,7 +830,20 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     var draft = existing ?? Mark(tool: .text, style: style, a: start, b: start)
     manualWidth = existing != nil
     if !manualWidth {
-      draft.textWidth = min(380 / scale, max(80 / scale, cropRect.maxX - start.x))
+      // Keep the badge on the click and reserve the start of the line for it.
+      var right = cropRect.maxX
+      if numbering {
+        let box = badge(at: start).box
+        let gap = 5 / scale
+        if right - box.maxX >= 80 / scale || box.minX - cropRect.minX < 80 / scale {
+          draft.a.x = min(right - 1, box.maxX + gap)
+        } else {
+          right = box.minX - gap
+          draft.a.x = max(cropRect.minX, right - 380 / scale)
+        }
+        draft.a.y = max(cropRect.minY, box.midY - draft.style.size * 0.6)
+      }
+      draft.textWidth = min(380 / scale, max(80 / scale, right - draft.a.x))
     }
     textDraft = draft
     let editor = InlineText(frame: canvas.bounds)
@@ -852,8 +908,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         m.textWidth = min(width, m.measureText(width: width).width + 1)
       }
       m.fitText(in: cropRect)
+      let number = i == nil && numbering ? badge(at: start) : nil
       mutate {
         if let i { $0.marks[i] = m } else { $0.marks.append(m) }
+        if let number { $0.addNumber(number) }
       }
     } else {
       refresh()
@@ -925,6 +983,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     switch e.keyCode {
     case 49: canvas.hand = true
     case 53:
+      if privacyTask != nil {
+        scanPrivacy()
+        return true
+      }
       if let old = before {
         before = nil
         sheet = old
@@ -965,6 +1027,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     return true
   }
   func output() -> CGImage? {
+    guard privacyTask == nil else {
+      notice("正在识别隐私，请等待识别完成或取消识别")
+      return nil
+    }
     outline.finishCrop(cancel: false)
     finishText(true)
     let result: CGImage?
@@ -1027,6 +1093,8 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       NSColorPanel.shared.setTarget(nil)
       NSColorPanel.shared.orderOut(nil)
     }
+    privacyTask?.cancel()
+    privacyTask = nil
     ocr.invalidate()
     loupe.orderOut(nil)
     paletteWindow.orderOut(nil)

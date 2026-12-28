@@ -123,9 +123,7 @@ struct SettingsView: View {
   @State var login = SMAppService.mainApp.status
   @State var folder = defaults.url(forKey: "folder")
   @State var fixed = defaults.bool(forKey: "fixedFolder")
-  @State var message = ""
-  @State private var checking = false
-  @State private var updateAvailable = false
+  @ObservedObject var updates = UpdateChecker.shared
   var body: some View {
     VStack(spacing: 0) {
       VStack(spacing: 0) {
@@ -152,7 +150,7 @@ struct SettingsView: View {
         colorScheme == .dark ? Color.white.opacity(0.055) : Color(white: 0.95))
       Divider().frame(height: 1)
       ScrollView {
-        VStack(alignment: .leading, spacing: page == .general || page == .style ? 8 : 12) {
+        VStack(alignment: .leading, spacing: page == .general ? 6 : page == .style ? 8 : 12) {
           switch page {
           case .general: general
           case .keys: keys
@@ -188,12 +186,14 @@ struct SettingsView: View {
     setting(title, note) { Toggle(title, isOn: binding) }
   }
   func card<V: View>(@ViewBuilder _ content: () -> V) -> some View {
-    VStack(alignment: .leading, spacing: page == .general || page == .style ? 6 : 11) { content() }
-      .padding(
-        .horizontal, 14
-      ).padding(.vertical, page == .general || page == .style ? 8 : 14).frame(
-        maxWidth: .infinity, alignment: .leading
-      ).background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+    VStack(alignment: .leading, spacing: page == .general ? 4 : page == .style ? 6 : 11) {
+      content()
+    }
+    .padding(
+      .horizontal, 14
+    ).padding(.vertical, page == .general ? 6 : page == .style ? 8 : 14).frame(
+      maxWidth: .infinity, alignment: .leading
+    ).background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
   }
   func description(_ title: String, _ note: String) -> some View {
     VStack(alignment: .leading, spacing: 4) {
@@ -262,45 +262,18 @@ struct SettingsView: View {
     Text("软件更新").settingsTitle()
     card {
       setting("当前版本  ·  Pointo \(appVersion)") {
-        Button(checking ? "正在检查…" : "检查更新…") { checkUpdate() }.disabled(checking)
+        Button(updates.checking ? "正在检查…" : "检查更新…") { updates.check() }.disabled(updates.checking)
       }
-      if !message.isEmpty {
+      Divider()
+      switchRow("自动检查更新", "每天向 GitHub 查询一次正式版，仅提醒，不自动下载。", $updates.automatic)
+      if !updates.message.isEmpty {
         HStack {
-          Text(message).settingsNote()
+          Text(updates.message).settingsNote()
           Spacer()
-          if updateAvailable,
-            let raw = Bundle.main.object(forInfoDictionaryKey: "PointoGitHubURL") as? String,
-            let url = URL(string: raw + "/releases/latest")
-          {
+          if updates.available != nil, let url = updates.releasePage {
             Link("查看新版 ↗", destination: url)
           }
         }
-      }
-    }
-  }
-  func checkUpdate() {
-    guard let raw = Bundle.main.object(forInfoDictionaryKey: "PointoReleaseURL") as? String,
-      let url = URL(string: raw), url.scheme == "https"
-    else {
-      message = "本地构建未配置发布地址。"
-      return
-    }
-    checking = true
-    updateAvailable = false
-    message = ""
-    Task { @MainActor in
-      defer { checking = false }
-      do {
-        let request = URLRequest(
-          url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-          let version = try JSONDecoder().decode(PublishedRelease.self, from: data).version
-        else { throw URLError(.cannotParseResponse) }
-        updateAvailable = version.compare(appVersion, options: .numeric) == .orderedDescending
-        message = updateAvailable ? "发现新版本 \(version)" : "已是最新版本"
-      } catch {
-        message = "无法获取版本信息，请稍后重试。"
       }
     }
   }
@@ -320,7 +293,8 @@ struct SettingsView: View {
         ForEach(
           [
             "拷贝并关闭|↩", "拷贝图片|⌘C", "另存图片|⌘S", "撤销 / 重做|⌘Z / ⇧⌘Z", "删除选中标注|Delete", "取消或关闭|Esc",
-            "多选 / 全选标注|⇧ 单击 / ⌘A", "放大 / 缩小 / 适应画布|⌘+ / ⌘− / ⌘0", "平移视图|空格 + 拖动",
+            "多选 / 全选标注|⇧ 单击 / ⌘A", "放大 / 缩小 / 适应画布|⌘+ / ⌘− / ⌘0", "移动窗口|选择工具拖动空白处",
+            "平移放大视图|空格 + 拖动",
             "拖出 PNG|拖动图片上方尺寸标签",
             "文字换行|⇧↩", "设置|⌘,",
           ], id: \.self
@@ -350,7 +324,7 @@ struct SettingsView: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: group + 1), spacing: 8) {
           ForEach(group == 0 ? globalCommands : editorCommands, id: \.self) { n in
             HStack {
-              Text(n)
+              Text(commandLabel(n))
               Spacer()
               if p.failures.contains(n) {
                 Image(systemName: "exclamationmark.triangle").help("注册失败，请重新设置")
@@ -362,12 +336,13 @@ struct SettingsView: View {
                 Text(p.recording == n ? "请按键…" : p.keys[n] ?? "录制…").frame(
                   minWidth: group == 0 ? 96 : 72)
               }
-              .accessibilityLabel("录制" + n)
+              .accessibilityLabel("录制" + commandLabel(n))
               Button {
                 p.set(n, "")
               } label: {
                 Image(systemName: "xmark")
-              }.buttonStyle(.plain).disabled(p.keys[n] == nil).accessibilityLabel("清除" + n)
+              }.buttonStyle(.plain).disabled(p.keys[n] == nil).accessibilityLabel(
+                "清除" + commandLabel(n))
             }.padding(.horizontal, 3)
           }
         }
@@ -453,10 +428,10 @@ struct SettingsView: View {
             }), label: "默认保存位置")
       }
       Divider()
-      setting("截图命名", p.naming == .title ? "标题可能含隐私，分享前请检查文件名。" : "") {
+      let example = p.naming.filename(Date(), app: "Safari", title: "订单详情")
+      setting("截图命名", p.naming == .title ? example + "\n标题可能含隐私，分享前请检查文件名。" : example) {
         SettingsPopup(selection: $p.naming, label: "截图命名")
       }
-      Text(p.naming.filename(Date(), app: "Safari", title: "订单详情")).settingsNote()
     }
     Text("重复上次截图区域").settingsTitle()
     card {
