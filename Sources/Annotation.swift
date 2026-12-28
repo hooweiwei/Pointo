@@ -102,6 +102,14 @@ final class AnnotationGlow: NSView {
     let image = bounds.insetBy(dx: Self.reach, dy: Self.reach)
     let radius = min(8, image.width / 2, image.height / 2)
     let neutral = RGB("#05080B").color
+    // Rasterize the curves on a small square. A full-size even-odd path
+    // makes Quartz allocate a screen-sized coverage mask for every ring.
+    let cap = Self.reach + radius
+    let template = CGRect(x: Self.reach, y: Self.reach, width: 2 * radius, height: 2 * radius)
+    let dx = bounds.width - 2 * cap
+    let dy = bounds.height - 2 * cap
+    let corners = [(false, false), (true, false), (false, true), (true, true)]
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
     // Composite neutral (12%) and a single tint (3.5%) at zero offset.
     // Adjacent rings avoid stacking low-alpha fills and rounding their opacity.
     for i in 0..<32 {
@@ -112,14 +120,29 @@ final class AnnotationGlow: NSView {
       let color = neutral.blended(withFraction: ambient / alpha, of: tint) ?? neutral
       color.withAlphaComponent(alpha).setFill()
       let ring = NSBezierPath(
-        roundedRect: image.insetBy(dx: -d - 1, dy: -d - 1),
+        roundedRect: template.insetBy(dx: -d - 1, dy: -d - 1),
         xRadius: radius + d + 1, yRadius: radius + d + 1)
       ring.append(
         NSBezierPath(
-          roundedRect: image.insetBy(dx: -d, dy: -d),
+          roundedRect: template.insetBy(dx: -d, dy: -d),
           xRadius: radius + d, yRadius: radius + d))
       ring.windingRule = .evenOdd
-      ring.fill()
+      let inset = Self.reach - d - 1
+      for strip in [
+        CGRect(x: cap, y: inset, width: dx, height: 1),
+        CGRect(x: cap, y: bounds.height - inset - 1, width: dx, height: 1),
+        CGRect(x: inset, y: cap, width: 1, height: dy),
+        CGRect(x: bounds.width - inset - 1, y: cap, width: 1, height: dy),
+      ] { context.fill(strip) }
+      for (right, top) in corners {
+        let clip = CGRect(x: right ? cap + dx : 0, y: top ? cap + dy : 0, width: cap, height: cap)
+        guard clip.intersects(dirtyRect) else { continue }
+        context.saveGState()
+        context.clip(to: clip)
+        context.translateBy(x: right ? dx : 0, y: top ? dy : 0)
+        ring.fill()
+        context.restoreGState()
+      }
     }
   }
 }

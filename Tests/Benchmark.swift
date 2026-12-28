@@ -29,7 +29,17 @@ func runChecks() {
   }
   pump(1)
   report("cold")
-  if mode == "settings" {
+  if mode == "pages" {
+    for round in 1...3 {
+      for page in Page.allCases {
+        autoreleasepool { controller.settings(page) }
+        pump(0.25)
+      }
+      autoreleasepool { controller.prefsWindow!.close() }
+      pump(1)
+      report("closed-\(round)")
+    }
+  } else if mode == "settings" {
     autoreleasepool { controller.settings(.general) }
     pump(0.5)
     autoreleasepool { controller.prefsWindow!.close() }
@@ -39,7 +49,8 @@ func runChecks() {
     for i in 1...(mode == "repeat" ? 101 : 1) {
       autoreleasepool {
         let c = CGContext(
-          data: nil, width: 3840, height: 2160, bitsPerComponent: 8, bytesPerRow: 0,
+          data: nil, width: mode == "small" ? 1200 : 3840, height: mode == "small" ? 800 : 2160,
+          bitsPerComponent: 8, bytesPerRow: 0,
           space: CGColorSpace(name: CGColorSpace.sRGB)!,
           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         for y in 0..<216 {

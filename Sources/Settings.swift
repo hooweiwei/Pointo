@@ -338,10 +338,16 @@ struct PublishedRelease: Decodable {
   }
 }
 
+final class SettingsNavigation: ObservableObject {
+  @Published var page: Page
+  init(_ page: Page) { self.page = page }
+}
+
 struct SettingsView: View {
   @ObservedObject var p = Preferences.shared
   @ObservedObject var flows = Flows.shared
-  @State var page: Page
+  @ObservedObject var navigation: SettingsNavigation
+  private var page: Page { navigation.page }
   @State private var overlapsHeader = false
   @State private var allowed = CGPreflightScreenCaptureAccess()
   @State var login = SMAppService.mainApp.status
@@ -350,7 +356,7 @@ struct SettingsView: View {
   @ObservedObject var updates = UpdateChecker.shared
   var body: some View {
     HStack(spacing: 0) {
-      SettingsSidebar(page: $page)
+      SettingsSidebar(page: $navigation.page)
       Form {
         switch page {
         case .general: general
@@ -677,7 +683,7 @@ struct SettingsView: View {
             notice("下次重复截图时重新框选")
           }
           Button(p.keys["重复上次截图区域"] ?? "设置快捷键…") {
-            page = .keys
+            navigation.page = .keys
           }
         }
       }

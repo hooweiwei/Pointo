@@ -353,7 +353,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       prefsWindow
       ?? SettingsWindow(
         contentRect: CGRect(x: 0, y: 0, width: 840, height: 720),
-        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered,
+        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        backing: .buffered,
         defer: false)
     if prefsWindow == nil { w.center() }
     w.isReleasedWhenClosed = false
@@ -362,9 +363,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     w.titleVisibility = .hidden
     w.titlebarAppearsTransparent = true
     w.delegate = self
-    let host = NSHostingView(rootView: SettingsView(page: page))
-    host.sizingOptions = [.minSize]
-    w.contentView = host
+    if let host = w.contentView as? NSHostingView<SettingsView> {
+      host.rootView.navigation.page = page
+    } else {
+      let host = NSHostingView(rootView: SettingsView(navigation: SettingsNavigation(page)))
+      host.sizingOptions = [.minSize]
+      w.contentView = host
+    }
     prefsWindow = w
     NSApp.activate(ignoringOtherApps: true)
     w.makeKeyAndOrderFront(nil)

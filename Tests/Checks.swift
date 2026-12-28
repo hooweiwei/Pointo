@@ -25,6 +25,9 @@ func runChecks() {
     check(
       editor.glow.isVisible && editor.glow.ignoresMouseEvents && !editor.window.hasShadow
         && !editor.glow.hasShadow, "click-through glow without system shadow")
+    check(
+      editor.canvas.layer?.masksToBounds == true && editor.canvas.layer?.cornerRadius == 8
+        && editor.canvas.layer?.borderWidth == 0.6, "screen-only rounded canvas and highlight")
     let image = editor.window.convertToScreen(editor.canvas.frame)
     check(editor.glow.frame == image.insetBy(dx: -32, dy: -32), "32 pt centered halo")
     check(
@@ -65,6 +68,49 @@ func runChecks() {
   base.setFillColor(NSColor.red.cgColor)
   base.fill(CGRect(x: 0, y: 400, width: 60, height: 120))
   let original = base.makeImage()!
+  // Compare edge and corner coverage with the original full-frame paths.
+  for (width, height) in [(320, 180), (80, 80), (72, 100)] {
+    let glow = AnnotationGlow(image: original)
+    glow.frame = CGRect(x: 0, y: 0, width: width, height: height)
+    func pixels(_ reference: Bool) -> [UInt8] {
+      let ctx = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      NSGraphicsContext.saveGraphicsState()
+      defer { NSGraphicsContext.restoreGraphicsState() }
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+      if reference {
+        let image = glow.bounds.insetBy(dx: 32, dy: 32)
+        let r = min(8, image.width / 2, image.height / 2)
+        for i in 0..<32 {
+          let d = CGFloat(i)
+          let f = 1 - d / 32
+          let a = 0.035 * f
+          NSColor.white.withAlphaComponent(0.12 * f * (1 - a) + a).setFill()
+          let path = NSBezierPath()
+          for offset in [d, d + 1] {
+            path.append(
+              NSBezierPath(
+                roundedRect: image.insetBy(dx: -offset, dy: -offset),
+                xRadius: r + offset, yRadius: r + offset))
+          }
+          path.windingRule = .evenOdd
+          path.fill()
+        }
+      } else {
+        glow.draw(glow.bounds)
+      }
+      return Array(
+        UnsafeBufferPointer(
+          start: ctx.data!.assumingMemoryBound(to: UInt8.self), count: width * height * 4))
+    }
+    let old = pixels(true)
+    let new = pixels(false)
+    let delta = stride(from: 3, to: old.count, by: 4).map { abs(Int(old[$0]) - Int(new[$0])) }
+      .max()!
+    check(delta <= 1, "halo alpha matches reference at \(width)x\(height), max delta \(delta)")
+  }
   let now = Date()
   check(
     UpdateChecker.remaining(since: nil, now: now) == 0
@@ -825,13 +871,29 @@ func runChecks() {
   live.onCancel = { cancelled = true }
   live.begin()
   pump()
-  check(
-    live.window.isKeyWindow && live.window.firstResponder === live.view,
-    "selector owns keyboard focus")
+  // The lock screen owns global focus and hit testing during unattended runs.
+  // Preserve the full desktop assertions by default.
+  let localOnly = ProcessInfo.processInfo.environment["POINTO_LOCAL_EVENTS_ONLY"] == "1"
+  if localOnly {
+    print("SKIP: desktop key window and two global hit tests (local event mode)")
+    check(
+      live.window.canBecomeKey && live.window.firstResponder === live.view,
+      "selector installs local first responder")
+  } else {
+    check(
+      live.window.isKeyWindow && live.window.firstResponder === live.view,
+      "selector owns keyboard focus")
+  }
   let middle = CGPoint(x: testScreen.frame.midX, y: testScreen.frame.midY)
-  check(
-    NSWindow.windowNumber(at: middle, belowWindowWithWindowNumber: 0) == live.window.windowNumber,
-    "highlight receives clicks")
+  func receivesClick(_ point: CGPoint) -> Bool {
+    if localOnly {
+      let local = live.window.convertPoint(fromScreen: point)
+      return !live.window.ignoresMouseEvents && live.view.hitTest(local) === live.view
+    }
+    return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+      == live.window.windowNumber
+  }
+  check(receivesClick(middle), "highlight receives clicks")
   func sendKey(_ code: UInt16) {
     live.window.sendEvent(
       NSEvent.keyEvent(
@@ -854,8 +916,7 @@ func runChecks() {
   let outsideHint = CGPoint(x: middle.x - 190, y: middle.y - 180)
   check(
     !live.view.snapping
-      && NSWindow.windowNumber(at: outsideHint, belowWindowWithWindowNumber: 0)
-        == live.window.windowNumber,
+      && receivesClick(outsideHint),
     "long capture manual mode accepts clicks outside hint")
   capture(live.view, "long-prompt")
   sendKey(49)
@@ -920,6 +981,7 @@ func runChecks() {
       "half frames cover odd-sized display without overlap")
   }
   check(SettingsWindow.halfFrame(0, in: workArea) == nil, "unrelated keys pass through")
+  weak var settingsHost: NSView?
   for page in Page.allCases {
     check(
       NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil) != nil,
@@ -928,6 +990,8 @@ func runChecks() {
     pump()
     print(page.rawValue, controller.prefsWindow!.frame)
     let w = controller.prefsWindow!
+    if page == .general { settingsHost = w.contentView }
+    check(w.contentView === settingsHost, "reuse preferences host for " + page.rawValue)
     check(w.frame.size == CGSize(width: 840, height: 720), "fit " + page.rawValue)
     w.appearance = NSAppearance(named: .aqua)
     pump()
@@ -1112,11 +1176,19 @@ func runChecks() {
     }
   }
   controller.prefsWindow?.close()
-  check(controller.prefsWindow == nil, "closed preferences released")
-  controller.settings(.style)
   pump()
-  check(findPopup(controller.prefsWindow!.contentView!) != nil, "preferences reopen")
-  controller.prefsWindow?.close()
+  check(controller.prefsWindow == nil, "closed preferences released")
+  // Scope temporary AppKit references just like one trip through the event loop.
+  weak var reopenedHost: NSView?
+  autoreleasepool {
+    controller.settings(.style)
+    pump()
+    reopenedHost = controller.prefsWindow!.contentView
+    check(findPopup(reopenedHost!) != nil, "preferences reopen")
+    controller.prefsWindow?.close()
+  }
+  pump()
+  check(reopenedHost == nil, "reopened settings host released")
   e.testPasteboard = pb
   let count = pb.changeCount
   e.action("拷贝图片")

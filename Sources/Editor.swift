@@ -178,13 +178,18 @@ final class ScreenshotOutline: NSView {
       shade.fill()
     }
     // The C selection frame is independent of the rounded image and its inner glint.
-    let edge = NSBezierPath(rect: border)
-    RGB("#7791A5").color.withAlphaComponent(0.16).setStroke()
-    edge.lineWidth = 3.2
-    edge.stroke()
-    RGB("#B4CDDD").color.withAlphaComponent(0.94).setStroke()
-    edge.lineWidth = 1
-    edge.stroke()
+    // Draw the frame as four strips instead of allocating a full-rect stroke mask.
+    func frame(_ color: NSColor, width: CGFloat) {
+      let rect = border.insetBy(dx: -width / 2, dy: -width / 2)
+      color.setFill()
+      let (bottom, rest) = rect.divided(atDistance: width, from: .minYEdge)
+      let (top, middle) = rest.divided(atDistance: width, from: .maxYEdge)
+      let (left, remaining) = middle.divided(atDistance: width, from: .minXEdge)
+      let right = remaining.divided(atDistance: width, from: .maxXEdge).slice
+      for strip in [bottom, top, left, right] { strip.fill(using: .sourceOver) }
+    }
+    frame(RGB("#7791A5").color.withAlphaComponent(0.16), width: 3.2)
+    frame(RGB("#B4CDDD").color.withAlphaComponent(0.94), width: 1)
     RGB("#91AFC3").color.setStroke()
     for (i, center) in nodes.enumerated() {
       let side = i == 1 || i == 6
@@ -208,7 +213,8 @@ final class Canvas: NSView {
   override func draw(_ dirtyRect: NSRect) {
     guard let o = owner, let ctx = NSGraphicsContext.current?.cgContext else { return }
     ctx.saveGState()
-    NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).addClip()
+    let offscreen = NSGraphicsContext.current?.isDrawingToScreen != true
+    if offscreen { NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).addClip() }
     ctx.saveGState()
     ctx.translateBy(x: o.pan.x, y: o.pan.y)
     ctx.scaleBy(x: o.scale, y: o.scale)
@@ -232,11 +238,13 @@ final class Canvas: NSView {
       }
     }
     ctx.restoreGState()
-    let highlight = NSBezierPath(
-      roundedRect: bounds.insetBy(dx: 0.3, dy: 0.3), xRadius: 7.7, yRadius: 7.7)
-    highlight.lineWidth = 0.6
-    NSColor.white.withAlphaComponent(0.06).setStroke()
-    highlight.stroke()
+    if offscreen {
+      let highlight = NSBezierPath(
+        roundedRect: bounds.insetBy(dx: 0.3, dy: 0.3), xRadius: 7.7, yRadius: 7.7)
+      highlight.lineWidth = 0.6
+      NSColor.white.withAlphaComponent(0.06).setStroke()
+      highlight.stroke()
+    }
     ctx.restoreGState()
   }
   override func updateTrackingAreas() {
@@ -482,9 +490,13 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     canvas.frame = CGRect(
       x: margin, y: margin, width: size.width * scale, height: size.height * scale)
     canvas.owner = self
-    // Share one backing surface for the image and the eight outline handles.
+    // Composite the rounded image and glint without per-redraw bitmap masks.
     container.wantsLayer = true
-    container.canDrawSubviewsIntoLayer = true
+    canvas.wantsLayer = true
+    canvas.layer?.masksToBounds = true
+    canvas.layer?.cornerRadius = 8
+    canvas.layer?.borderWidth = 0.6
+    canvas.layer?.borderColor = NSColor.white.withAlphaComponent(0.06).cgColor
     container.addSubview(canvas)
     outline.frame = container.bounds
     outline.owner = self
