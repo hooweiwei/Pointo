@@ -28,6 +28,14 @@ func runChecks() {
     check(
       editor.canvas.layer?.masksToBounds == true && editor.canvas.layer?.cornerRadius == 8
         && editor.canvas.layer?.borderWidth == 0.6, "screen-only rounded canvas and highlight")
+    halo.displayIfNeeded()
+    let limit = Int(82 * editor.glow.backingScaleFactor)
+    check(
+      halo.layer?.contents.map {
+        let image = $0 as! CGImage
+        return max(image.width, image.height) <= limit
+      } == true,
+      "halo texture bounded independently of image dimensions")
     let image = editor.window.convertToScreen(editor.canvas.frame)
     check(editor.glow.frame == image.insetBy(dx: -32, dy: -32), "32 pt centered halo")
     check(
@@ -427,6 +435,12 @@ func runChecks() {
   pump()
   check(e.paletteWindow.frame.width == 699 + 3 * 32, "pinned flows expand the live toolbar")
   capture(e.hosting!, "pinned")
+  Flows.shared.available = Flows.shared.items + [Flow(id: "unused", name: "未添加")]
+  Flows.shared.releaseCatalog()
+  check(
+    Flows.shared.available.map(\.id) == Flows.shared.items.map(\.id),
+    "release unused shortcuts only")
+  Flows.shared.available = []
   Flows.shared.items = []
   pump()
   check(e.paletteWindow.frame.width == 699, "unpin restores toolbar width")

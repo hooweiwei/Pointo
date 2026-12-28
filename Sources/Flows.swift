@@ -23,7 +23,12 @@ final class Flows: ObservableObject {
       NSImage(data: $0)
     }
   {
-    didSet { defaults.set(icons.compactMapValues { $0.tiffRepresentation }, forKey: "flowIcons") }
+    didSet {
+      var data = defaults.dictionary(forKey: "flowIcons") as? [String: Data] ?? [:]
+      for id in oldValue.keys where icons[id] == nil { data.removeValue(forKey: id) }
+      for (id, icon) in icons where oldValue[id] !== icon { data[id] = icon.tiffRepresentation }
+      defaults.set(data, forKey: "flowIcons")
+    }
   }
   @Published var message = ""
   @Published var loading = false
@@ -54,13 +59,23 @@ final class Flows: ObservableObject {
     guard task.terminationStatus == 0 else { throw Failure("快捷指令不可用或已取消，请检查权限和图片输入。") }
     return String(decoding: data, as: UTF8.self)
   }
+  private var catalogGeneration = 0
+  func releaseCatalog() {
+    catalogGeneration &+= 1
+    loading = false
+    // Keep the last availability check for shortcuts still on the toolbar.
+    let saved = Set(items.map(\.id))
+    available = available.filter { saved.contains($0.id) }
+  }
   func reload() {
+    let generation = catalogGeneration
     guard !loading else { return }
     loading = true
     message = "读取系统快捷指令…"
     DispatchQueue.global().async {
       let result = Result { try Self.command(["list", "--show-identifiers"]) }
       DispatchQueue.main.async {
+        guard self.catalogGeneration == generation else { return }
         self.loading = false
         switch result {
         case .failure(let error): self.message = error.localizedDescription

@@ -8,7 +8,7 @@ app="$work/Pointo.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 binary="$app/Contents/MacOS/Pointo"
 compile_arch() {
-  swiftc -swift-version 5 -target "$1-apple-macos14.0" -O Sources/*.swift -o "$2"
+  swiftc -swift-version 5 -target "$1-apple-macos14.0" -Osize -whole-module-optimization Sources/*.swift -o "$2"
 }
 cp -R Resources/Kubai Resources/Tabler "$app/Contents/Resources/"
 glyphs="$app/Contents/Resources/Hugeicons"

@@ -150,6 +150,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       window.delegate = nil
       window.contentView = nil
       prefsWindow = nil
+      Flows.shared.releaseCatalog()
     }
     prefs.recording = nil
     editor?.refresh()

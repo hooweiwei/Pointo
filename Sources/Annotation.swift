@@ -59,6 +59,8 @@ final class AnnotationGlow: NSView {
   init(image: CGImage) {
     tint = Self.dominantColor(image)
     super.init(frame: .zero)
+    wantsLayer = true
+    layerContentsRedrawPolicy = .onSetNeedsDisplay
   }
   required init?(coder: NSCoder) { nil }
 
@@ -98,7 +100,42 @@ final class AnnotationGlow: NSView {
       blue: CGFloat(bytes[best + 2]) / 255, alpha: 1)
   }
 
-  override func draw(_ dirtyRect: NSRect) {
+  // Only the corners vary along both axes. Stretch the constant strips,
+  // keeping the transparent centre independent of the screenshot resolution.
+  override var wantsUpdateLayer: Bool { true }
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsDisplay = true
+  }
+  override func setFrameSize(_ size: NSSize) {
+    super.setFrameSize(size)
+    needsDisplay = true
+  }
+  override func updateLayer() {
+    guard let layer else { return }
+    let size = CGSize(width: min(bounds.width, 82), height: min(bounds.height, 82))
+    let scale = window?.backingScaleFactor ?? 1
+    guard size.width > 64, size.height > 64,
+      let bitmap = CGContext(
+        data: nil,
+        width: Int(ceil(size.width * scale)), height: Int(ceil(size.height * scale)),
+        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return }
+    bitmap.scaleBy(x: scale, y: scale)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
+    paint(CGRect(origin: .zero, size: size))
+    NSGraphicsContext.restoreGraphicsState()
+    let x = size.width == 82 ? 40 / size.width : 0
+    let y = size.height == 82 ? 40 / size.height : 0
+    layer.contentsScale = scale
+    layer.contentsCenter = CGRect(x: x, y: y, width: 1 - 2 * x, height: 1 - 2 * y)
+    layer.contents = bitmap.makeImage()
+  }
+
+  override func draw(_ dirtyRect: NSRect) { paint(bounds) }
+  private func paint(_ bounds: CGRect) {
     let image = bounds.insetBy(dx: Self.reach, dy: Self.reach)
     let radius = min(8, image.width / 2, image.height / 2)
     let neutral = RGB("#05080B").color
@@ -136,7 +173,7 @@ final class AnnotationGlow: NSView {
       ] { context.fill(strip) }
       for (right, top) in corners {
         let clip = CGRect(x: right ? cap + dx : 0, y: top ? cap + dy : 0, width: cap, height: cap)
-        guard clip.intersects(dirtyRect) else { continue }
+
         context.saveGState()
         context.clip(to: clip)
         context.translateBy(x: right ? dx : 0, y: top ? dy : 0)

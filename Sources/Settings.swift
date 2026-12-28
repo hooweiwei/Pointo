@@ -94,9 +94,129 @@ enum Page: String, CaseIterable {
   }
 }
 
+private struct CategoryList: NSViewRepresentable {
+  @Binding var page: Page
+
+  private final class Row: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+      (isEmphasized
+        ? NSColor.controlAccentColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 8, yRadius: 8).fill()
+    }
+  }
+  final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    var page: Binding<Page>
+    // Use stable object identities so AppKit can preserve the keyboard selection.
+    let rows = (["偏好设置"] + Page.allCases.map(\.rawValue)).map { $0 as NSString }
+    init(_ page: Binding<Page>) { self.page = page }
+    func outlineView(_ view: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+      item == nil ? rows.count : 0
+    }
+    func outlineView(_ view: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+      rows[index]
+    }
+    func outlineView(_ view: NSOutlineView, isItemExpandable item: Any) -> Bool { false }
+    func outlineView(_ view: NSOutlineView, isGroupItem item: Any) -> Bool {
+      item as? NSString == rows[0]
+    }
+    func outlineView(_ view: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+      item as? NSString != rows[0]
+    }
+    func outlineView(_ view: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+      item as? NSString == rows[0] ? 20 : 30
+    }
+    func outlineView(_ view: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { Row() }
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+      guard let outline = notification.object as? NSOutlineView, outline.selectedRow > 0 else {
+        return
+      }
+      let next = Page.allCases[outline.selectedRow - 1]
+      if page.wrappedValue != next { page.wrappedValue = next }
+    }
+    func outlineView(_ view: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
+      guard let name = item as? String else { return nil }
+      let cell = NSTableCellView()
+      let title = NSTextField(labelWithString: name)
+      title.translatesAutoresizingMaskIntoConstraints = false
+      cell.addSubview(title)
+      cell.textField = title
+      title.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
+      if let category = Page(rawValue: name) {
+        let tile = NSImageView()
+        tile.translatesAutoresizingMaskIntoConstraints = false
+        tile.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: nil)
+        tile.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
+        tile.contentTintColor = .white
+        tile.wantsLayer = true
+        tile.layer?.cornerRadius = 4
+        tile.layer?.backgroundColor = NSColor(category.tile).cgColor
+        tile.setAccessibilityElement(false)
+        cell.addSubview(tile)
+        cell.imageView = tile
+        NSLayoutConstraint.activate([
+          tile.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+          tile.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+          tile.widthAnchor.constraint(equalToConstant: 15),
+          tile.heightAnchor.constraint(equalToConstant: 15),
+          title.leadingAnchor.constraint(equalTo: tile.trailingAnchor, constant: 8),
+        ])
+      } else {
+        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.textColor = .secondaryLabelColor
+        title.leadingAnchor.constraint(equalTo: cell.leadingAnchor).isActive = true
+      }
+      return cell
+    }
+  }
+  private final class Outline: NSOutlineView {
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard let window else { return }
+      window.initialFirstResponder = self
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.window?.makeFirstResponder(self)
+      }
+    }
+  }
+  func makeCoordinator() -> Coordinator { Coordinator($page) }
+  func makeNSView(context: Context) -> NSScrollView {
+    let scroll = NSScrollView()
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    let list = Outline()
+    list.style = .inset
+    list.backgroundColor = .clear
+    list.headerView = nil
+    list.indentationPerLevel = 0
+    list.intercellSpacing = .zero
+    list.allowsEmptySelection = false
+    let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("category"))
+    list.addTableColumn(column)
+    list.outlineTableColumn = column
+
+    list.dataSource = context.coordinator
+    list.setAccessibilityLabel("偏好设置分类")
+    scroll.documentView = list
+    list.reloadData()
+    list.delegate = context.coordinator
+
+    return scroll
+  }
+  func updateNSView(_ scroll: NSScrollView, context: Context) {
+    context.coordinator.page = $page
+    guard let list = scroll.documentView as? NSOutlineView,
+      let i = Page.allCases.firstIndex(of: page),
+      list.selectedRow != i + 1
+    else { return }
+    list.selectRowIndexes(IndexSet(integer: i + 1), byExtendingSelection: false)
+    list.scrollRowToVisible(i + 1)
+  }
+}
+
 private struct SettingsSidebar: View {
   @Binding var page: Page
-  @FocusState private var focused: Bool
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Label {
@@ -105,27 +225,7 @@ private struct SettingsSidebar: View {
         Image(nsImage: NSApp.applicationIconImage).resizable().scaledToFit().frame(
           width: 40, height: 40)
       }.padding(.horizontal, 14).padding(.top, 48).padding(.bottom, 10)
-      List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { page = value } })) {
-        Section("偏好设置") {
-          ForEach(Page.allCases, id: \.self) { item in
-            Label {
-              Text(item.rawValue).font(.body)
-            } icon: {
-              Image(systemName: item.symbol).resizable().scaledToFit().frame(width: 11, height: 11)
-                .foregroundStyle(.white).frame(width: 15, height: 15)
-                .background(item.tile.gradient, in: RoundedRectangle(cornerRadius: 4))
-                .accessibilityHidden(true)
-            }.frame(maxWidth: .infinity, minHeight: 22, alignment: .leading).contentShape(
-              Rectangle()
-            ).tag(item)
-          }
-        }
-      }.listStyle(.sidebar).focused($focused).task {
-        await Task.yield()
-        focused = true
-      }.scrollBounceBehavior(.basedOnSize)
-        .scrollContentBackground(.hidden)
-        .accessibilityLabel("偏好设置分类")
+      CategoryList(page: $page)
       Text("Pointo \(appVersion)").font(.caption).foregroundStyle(.secondary)
         .padding(.leading, 20).padding(.bottom, 18)
     }.frame(width: 228).background(.regularMaterial)

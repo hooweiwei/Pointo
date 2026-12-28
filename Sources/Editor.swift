@@ -167,43 +167,56 @@ final class ScreenshotOutline: NSView {
     owner.setCrop(cancel ? drag.rect : final)
   }
   override func mouseUp(with event: NSEvent) { finishCrop(cancel: false) }
-  override func draw(_ dirtyRect: NSRect) {
+  // A transparent bitmap the size of a Retina screen is expensive even when
+  // only eight grips are visible. Keep the chrome as simple composited shapes.
+  private let shade = CAShapeLayer()
+  private let frames = [CALayer(), CALayer()]
+  private let grips = (0..<8).map { _ in CALayer() }
+  override var wantsUpdateLayer: Bool { true }
+  override func updateLayer() {
+    guard let layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if shade.superlayer == nil {
+      layer.masksToBounds = true
+      shade.fillColor = NSColor.black.withAlphaComponent(0.55).cgColor
+      shade.fillRule = .evenOdd
+      layer.addSublayer(shade)
+      frames[0].borderColor = RGB("#7791A5").color.withAlphaComponent(0.16).cgColor
+      frames[0].borderWidth = 3.2
+      frames[1].borderColor = RGB("#B4CDDD").color.withAlphaComponent(0.94).cgColor
+      frames[1].borderWidth = 1
+      for frame in frames { layer.addSublayer(frame) }
+      for (i, grip) in grips.enumerated() {
+        let side = i == 1 || i == 6
+        let middle = side || i == 3 || i == 4
+        grip.bounds.size = CGSize(width: side ? 4 : 8, height: middle && !side ? 4 : 8)
+        grip.cornerRadius = middle ? 2 : 4
+        grip.backgroundColor = RGB(middle ? "#EAF2F7" : "#F7FAFC").color.cgColor
+        grip.borderColor = RGB("#91AFC3").color.cgColor
+        grip.borderWidth = 1
+        layer.addSublayer(grip)
+      }
+    }
     if owner?.sheet.crop != nil {
-      let shade = NSBezierPath(
-        roundedRect: bounds.insetBy(dx: Self.margin, dy: Self.margin), xRadius: 8, yRadius: 8)
-      shade.append(
-        NSBezierPath(rect: border.intersection(bounds.insetBy(dx: Self.margin, dy: Self.margin))))
-      shade.windingRule = .evenOdd
-      NSColor.black.withAlphaComponent(0.55).setFill()
-      shade.fill()
+      let image = bounds.insetBy(dx: Self.margin, dy: Self.margin)
+      let path = CGMutablePath()
+      path.addRoundedRect(in: image, cornerWidth: 8, cornerHeight: 8)
+      let crop = border.intersection(image)
+      if !crop.isEmpty { path.addRect(crop) }
+      shade.frame = bounds
+      shade.path = path
+    } else {
+      shade.path = nil
     }
-    // The C selection frame is independent of the rounded image and its inner glint.
-    // Draw the frame as four strips instead of allocating a full-rect stroke mask.
-    func frame(_ color: NSColor, width: CGFloat) {
-      let rect = border.insetBy(dx: -width / 2, dy: -width / 2)
-      color.setFill()
-      let (bottom, rest) = rect.divided(atDistance: width, from: .minYEdge)
-      let (top, middle) = rest.divided(atDistance: width, from: .maxYEdge)
-      let (left, remaining) = middle.divided(atDistance: width, from: .minXEdge)
-      let right = remaining.divided(atDistance: width, from: .maxXEdge).slice
-      for strip in [bottom, top, left, right] { strip.fill(using: .sourceOver) }
+    for frame in frames {
+      let offset = -frame.borderWidth / 2
+      frame.frame = border.insetBy(dx: offset, dy: offset)
     }
-    frame(RGB("#7791A5").color.withAlphaComponent(0.16), width: 3.2)
-    frame(RGB("#B4CDDD").color.withAlphaComponent(0.94), width: 1)
-    RGB("#91AFC3").color.setStroke()
-    for (i, center) in nodes.enumerated() {
-      let side = i == 1 || i == 6
-      let middle = side || i == 3 || i == 4
-      let grip = NSBezierPath(
-        roundedRect: CGRect(origin: center, size: .zero)
-          .insetBy(dx: side ? -1.5 : -3.5, dy: middle && !side ? -1.5 : -3.5),
-        xRadius: middle ? 1.5 : 3.5, yRadius: middle ? 1.5 : 3.5)
-      RGB(middle ? "#EAF2F7" : "#F7FAFC").color.setFill()
-      grip.lineWidth = 1
-      grip.fill()
-      grip.stroke()
-    }
+    for (grip, point) in zip(grips, nodes) { grip.position = point }
   }
+
 }
 final class Canvas: NSView {
   weak var owner: Editor?
@@ -498,6 +511,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     canvas.layer?.borderWidth = 0.6
     canvas.layer?.borderColor = NSColor.white.withAlphaComponent(0.06).cgColor
     container.addSubview(canvas)
+    outline.wantsLayer = true
     outline.frame = container.bounds
     outline.owner = self
     container.addSubview(outline)
@@ -770,6 +784,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     changed()
   }
   func drag(_ p: CGPoint, shift: Bool) {
+    var dirty: CGRect?
     guard let original = before else { return }
     if selected.count > 1 {
       history.sheet.moveGroup(
@@ -809,13 +824,25 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         if abs(delta.x) >= abs(delta.y) { q.y = start.y } else { q.x = start.x }
         history.sheet.marks[i].points = [start, q]
       } else if tool.isPen {
+        // Only the newest segment and its round join change for a pen stroke.
+        // Shift-highlighting can replace the entire stroke, so repaint it in full.
+        if tool == .pen {
+          let last = history.sheet.marks[i].b
+          let pad = history.sheet.marks[i].style.width * scale + 2
+          dirty =
+            CGRect(
+              x: min(last.x, q.x) * scale + pan.x, y: min(last.y, q.y) * scale + pan.y,
+              width: abs(q.x - last.x) * scale, height: abs(q.y - last.y) * scale
+            )
+            .insetBy(dx: -pad, dy: -pad).integral
+        }
         history.sheet.marks[i].points.append(q)
       }
       history.sheet.marks[i].b = q
     }
     // Dragging changes geometry without changing the toolbar layout.
     if !ocr.original.isEmpty || ocr.panel != nil { ocr.invalidate() }
-    canvas.needsDisplay = true
+    if let dirty { canvas.setNeedsDisplay(dirty) } else { canvas.needsDisplay = true }
   }
   func endDrag() {
     guard let old = before else { return }

@@ -227,7 +227,8 @@ struct Mark: Equatable {
   }
   func draw(in bounds: CGRect) {
     let c = RGB(style.color)
-    let r = box
+    // Freehand paths never use the bounding box. Avoid scanning all samples twice.
+    let r = tool.isPen ? CGRect.zero : box
     let w = style.width
     c.color.set()
     let path = NSBezierPath()
