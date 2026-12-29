@@ -97,6 +97,21 @@ enum Page: String, CaseIterable {
 private struct CategoryList: NSViewRepresentable {
   @Binding var page: Page
 
+  // Keep fractional origins when fitting SF Symbols. NSImageView's default
+  // alignment can round the artwork toward the leading edge of an odd-sized box.
+  private final class Glyph: NSImageView {
+    override func draw(_ dirtyRect: NSRect) {
+      guard let image else { return }
+      let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+      let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+      let rect = NSRect(
+        x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+        width: size.width, height: size.height)
+      image.draw(
+        in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
+      )
+    }
+  }
   private final class Row: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
       (isEmphasized
@@ -142,17 +157,23 @@ private struct CategoryList: NSViewRepresentable {
       cell.textField = title
       title.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
       if let category = Page(rawValue: name) {
-        let tile = NSImageView()
+        // SF Symbols have varying alignment insets. Constrain the colored tile
+        // independently so its visible frame stays square for every category.
+        let tile = NSView()
         tile.translatesAutoresizingMaskIntoConstraints = false
-        tile.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: nil)
-        tile.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
-        tile.contentTintColor = .white
         tile.wantsLayer = true
         tile.layer?.cornerRadius = 4
         tile.layer?.backgroundColor = NSColor(category.tile).cgColor
         tile.setAccessibilityElement(false)
+        let glyph = Glyph(frame: NSRect(x: 2, y: 2, width: 11, height: 11))
+        glyph.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: nil)?
+          .withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: 40, weight: .medium)
+              .applying(.init(paletteColors: [.white])))
+        glyph.setAccessibilityElement(false)
+        tile.addSubview(glyph)
         cell.addSubview(tile)
-        cell.imageView = tile
+        cell.imageView = glyph
         NSLayoutConstraint.activate([
           tile.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
           tile.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
@@ -437,16 +458,6 @@ private struct NamingSettings: View {
   }
 }
 
-struct PublishedRelease: Decodable {
-  let tag_name: String
-  var version: String? {
-    let text = tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name
-    let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-    guard parts.count == 3, parts.allSatisfy({ UInt($0) != nil }) else { return nil }
-    return text
-  }
-}
-
 final class SettingsNavigation: ObservableObject {
   @Published var page: Page
   init(_ page: Page) { self.page = page }
@@ -621,15 +632,21 @@ struct SettingsView: View {
           updates.check()
         } label: {
           Text(updates.checking ? "正在检查…" : "检查更新…")
-        }.disabled(updates.checking)
+        }.disabled(updates.checking || updates.downloading)
       }
       switchRow("自动检查更新", "每天向 GitHub 查询一次正式版，仅提醒，不自动下载。", $updates.automatic)
       if !updates.message.isEmpty {
         HStack {
-          Text(updates.message).settingsNote().padding(.bottom, 10)
+          Text(updates.message).settingsNote().fixedSize(horizontal: false, vertical: true)
           Spacer()
           if updates.available != nil, let url = updates.releasePage {
-            Link("查看新版 ↗", destination: url)
+            if updates.downloading {
+              ProgressView().controlSize(.small)
+              Button("取消") { updates.cancelDownload() }
+            } else {
+              Link("发布页 ↗", destination: url)
+              Button("下载更新") { updates.download() }.help("校验后打开安装盘，需手动替换应用")
+            }
           }
         }
       }

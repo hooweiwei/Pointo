@@ -277,7 +277,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     case 43, 45, 50: capture(fullScreen: true, delay: i - 40)
     case 0: capture()
     case 18:
-      if let url = UpdateChecker.shared.releasePage { NSWorkspace.shared.open(url) }
+      settings(.general)
     case 16: capture(long: true)
     case 11: capture(fullScreen: true)
     case 12: capture(repeating: true)

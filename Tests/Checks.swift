@@ -798,6 +798,35 @@ func runChecks() {
   check(
     release.version?.compare("1.0.9", options: .numeric) == .orderedDescending, "GitHub release tag"
   )
+  let checksum = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  func updateFixture(_ arch: String, host: String = "github.com", digest: String = "")
+    -> PublishedRelease
+  {
+    let name = "Pointo-1.4.3-macOS-\(arch).dmg"
+    let url = "https://\(host)/hooweiwei/Pointo/releases/download/v1.4.3/\(name)"
+    return PublishedRelease(
+      tag_name: "v1.4.3",
+      assets: [.init(name: name, browser_download_url: url, digest: digest, size: 3)],
+      prerelease: false, draft: false)
+  }
+  for arch in ["arm64", "x86_64"] {
+    let fixture = updateFixture(arch, digest: checksum)
+    let other = arch == "arm64" ? "x86_64" : "arm64"
+    check(
+      fixture.installer(for: arch) != nil && fixture.installer(for: other) == nil,
+      "match only \(arch) DMG")
+    check(
+      updateFixture(arch).installer(for: arch) == nil
+        && updateFixture(arch, host: "example.org", digest: checksum).installer(for: arch) == nil,
+      "reject missing digest or foreign update URL \(arch)")
+  }
+  let probe = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: probe) }
+  let asset = updateFixture("arm64", digest: checksum).installer(for: "arm64")!
+  try! Data("abc".utf8).write(to: probe)
+  check((try? asset.verify(probe)) != nil, "accept matching update checksum")
+  try! Data("abd".utf8).write(to: probe)
+  check((try? asset.verify(probe)) == nil, "reject modified update with identical length")
   let testScreen = activeScreen()
   for size in [
     CGSize(width: 640, height: 600), CGSize(width: 1440, height: 900),
@@ -1013,6 +1042,40 @@ func runChecks() {
       "half frames cover odd-sized display without overlap")
   }
   check(SettingsWindow.halfFrame(0, in: workArea) == nil, "unrelated keys pass through")
+  func findSidebar(_ view: NSView) -> NSOutlineView? {
+    if let list = view as? NSOutlineView { return list }
+    return view.subviews.lazy.compactMap(findSidebar).first
+  }
+  func centeredInk(_ glyph: NSImageView) -> Bool {
+    guard let bitmap = glyph.bitmapImageRepForCachingDisplay(in: glyph.bounds) else { return false }
+    glyph.cacheDisplay(in: glyph.bounds, to: bitmap)
+    var mass = 0.0
+    var moment = 0.0
+    for x in 0..<bitmap.pixelsWide {
+      for y in 0..<bitmap.pixelsHigh {
+        let alpha = bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0
+        mass += alpha
+        moment += alpha * (Double(x) + 0.5)
+      }
+    }
+    return mass > 0 && abs(moment / mass - Double(bitmap.pixelsWide) / 2) < 0.25
+  }
+  func checkSidebarTiles(_ window: NSWindow) {
+    guard let list = findSidebar(window.contentView!) else {
+      check(false, "missing sidebar")
+      return
+    }
+    let square = (1...Page.allCases.count).allSatisfy { index in
+      guard
+        let cell = list.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSTableCellView,
+        let glyph = cell.imageView, let tile = glyph.superview
+      else { return false }
+      cell.layoutSubtreeIfNeeded()
+      return tile.frame.size == CGSize(width: 15, height: 15)
+        && glyph.frame == tile.bounds.insetBy(dx: 2, dy: 2) && centeredInk(glyph)
+    }
+    check(square, "square sidebar tiles and centered glyphs at \(window.frame.size)")
+  }
   weak var settingsHost: NSView?
   for page in Page.allCases {
     check(
@@ -1027,6 +1090,7 @@ func runChecks() {
     check(w.frame.size == CGSize(width: 840, height: 720), "fit " + page.rawValue)
     w.appearance = NSAppearance(named: .aqua)
     pump()
+    checkSidebarTiles(w)
     capture(w.contentView!, page.rawValue)
     if ProcessInfo.processInfo.environment["POINTO_CHECK_DIR"] != nil {
       w.appearance = NSAppearance(named: .darkAqua)
@@ -1061,6 +1125,7 @@ func runChecks() {
       for size in [w.minSize, CGSize(width: 940, height: 720)] {
         w.setFrame(CGRect(origin: original.origin, size: size), display: true)
         pump()
+        checkSidebarTiles(w)
         let area = scroll.convert(scroll.bounds, to: w.contentView!)
         check(
           w.frame.size == size && w.minSize.width == 600 && w.minSize.height >= 346,
@@ -1166,11 +1231,7 @@ func runChecks() {
     if page == .general {
       let top = w.frame.maxY
       let oldHeight = w.frame.height
-      func outline(_ view: NSView) -> NSOutlineView? {
-        if let list = view as? NSOutlineView { return list }
-        return view.subviews.lazy.compactMap(outline).first
-      }
-      guard let sidebar = outline(w.contentView!) else {
+      guard let sidebar = findSidebar(w.contentView!) else {
         check(false, "missing sidebar")
         return
       }
