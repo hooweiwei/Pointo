@@ -29,11 +29,27 @@ func runChecks() {
   }
   pump(1)
   report("cold")
-  if mode == "pages" {
+  if mode == "pages" || mode == "scrollPages" {
+    func detailScroll(_ view: NSView) -> NSScrollView? {
+      if let scroll = view as? NSScrollView, scroll.frame.width > 228 { return scroll }
+      return view.subviews.lazy.compactMap(detailScroll).first
+    }
     for round in 1...3 {
       for page in Page.allCases {
         autoreleasepool { controller.settings(page) }
         pump(0.25)
+        if mode == "scrollPages" && page == .keys {
+          autoreleasepool {
+            guard let scroll = detailScroll(controller.prefsWindow!.contentView!),
+              let document = scroll.documentView
+            else { preconditionFailure("Missing shortcut list") }
+            for y in [500, document.frame.height - scroll.bounds.height] {
+              scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+              pump(0.25)
+            }
+            precondition(scroll.contentView.bounds.minY > scroll.bounds.height)
+          }
+        }
       }
       autoreleasepool { controller.prefsWindow!.close() }
       pump(1)

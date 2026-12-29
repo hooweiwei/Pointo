@@ -231,8 +231,9 @@ final class Canvas: NSView {
     ctx.saveGState()
     ctx.translateBy(x: o.pan.x, y: o.pan.y)
     ctx.scaleBy(x: o.scale, y: o.scale)
-    o.renderer.paint(
-      o.sheet.marks.enumerated().compactMap { idx, m in idx == o.editingIndex ? nil : m })
+    var marks = o.sheet.marks
+    if let editing = o.editingIndex, marks.indices.contains(editing) { marks.remove(at: editing) }
+    o.renderer.paint(marks)
     for i in o.selected where o.sheet.marks.indices.contains(i) {
       let mark = o.sheet.marks[i]
       let r = mark.selectionFrame(scale: o.scale)
@@ -414,7 +415,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     finishText(true)
     linkedNumbers.toggle()
     window.makeFirstResponder(canvas)
-    refresh()
+    refreshToolbar()
   }
 
   private func badge(at point: CGPoint) -> Mark {
@@ -614,6 +615,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   func refresh() {
     canvas.needsDisplay = true
+    refreshToolbar()
+  }
+  func refreshToolbar() {
     window.invalidateCursorRects(for: canvas)
     guard !refreshQueued else { return }
     refreshQueued = true
@@ -659,7 +663,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         defaults.set(ink, forKey: "ink")
         defaults.set(try? JSONEncoder().encode(styles), forKey: "styles")
       }
-      refresh()
+      refreshToolbar()
     }
   }
   func customColor() {
@@ -675,6 +679,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func choose(_ next: Tool) {
     finishText(true)
     endDrag()
+    if selection != nil { canvas.needsDisplay = true }
     if tool != .picker { last = tool }
     selection = nil
     tool = next
@@ -687,7 +692,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     if Tool.lines.contains(next) { line = next }
     if Tool.shapes.contains(next) { shape = next }
     window.makeFirstResponder(canvas)
-    refresh()
+    refreshToolbar()
   }
   func sample(_ p: CGPoint, lock: Bool) {
     let x = min(max(0, Int(p.x)), renderer.image.width - 1)
@@ -712,7 +717,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     if lock {
       sampled = rgb
       loupe.orderOut(nil)
-      refresh()
+      refreshToolbar()
       return
     }
     let view: NSHostingView<ColorPreview>
@@ -740,7 +745,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(canvas)
-    let hit = sheet.marks.indices.reversed().first { sheet.marks[$0].hit(p, 6 / scale) }
+    // Only selection and inline text editing inspect existing marks.
+    let hit =
+      tool == .select || tool == .text
+      ? sheet.marks.indices.reversed().first { sheet.marks[$0].hit(p, 6 / scale) } : nil
     start = p
     if tool == .picker {
       sample(p, lock: true)

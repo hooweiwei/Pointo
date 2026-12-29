@@ -64,18 +64,18 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 | 项目 | 实测结果 |
 | --- | --- |
-| DMG 安装包 | arm64 约 5.1 MiB，x86_64 约 5.1 MiB |
+| DMG 安装包 | arm64 约 5.1 MiB，x86_64 约 5.2 MiB |
 | 只驻留菜单栏 | 内存足迹约 14 MB |
-| 菜单栏待机 CPU | 60 秒内累计 CPU 时间增长 0.01 秒 |
+| 菜单栏待机 CPU | 60 秒内累计 CPU 时间无可见增长 |
 
-驻留测试使用 Apple M5、16 GB、macOS 27.3.1 和 1.4.2 arm64 发布包副本，关闭自动检查更新，未打开编辑或设置窗口，连续采样 60 秒。使用后的占用通常更高，浏览全部设置后约 44 MiB。4K 画箭头并拷贝的峰值从 311.27 降至 279.31 MiB。完整测量条件、历史基准与复测方法见[性能实测](Docs/performance.md)。
+驻留测试使用 Apple M5、16 GB、macOS 27.3.1 和 1.4.3 arm64 发布包副本，关闭自动检查更新，未打开编辑或设置窗口，连续采样 60 秒。使用后的占用通常更高，依次浏览六页设置三轮，关窗约 29 秒后的内存足迹从 1.4.2 的 44.24 降至 38.83 MiB。完整测量条件、历史基准与复测方法见[性能实测](Docs/performance.md)。
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.4.2（Build 10） | 备用下载 |
+| Mac 机型 | Pointo 1.4.3（Build 11） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.2/Pointo-1.4.2-macOS-arm64.dmg)（5.1 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.2/Pointo-1.4.2-macOS-arm64.zip)（2.1 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.2/Pointo-1.4.2-macOS-x86_64.dmg)（5.1 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.2/Pointo-1.4.2-macOS-x86_64.zip)（2.1 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.3/Pointo-1.4.3-macOS-arm64.dmg)（5.1 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.3/Pointo-1.4.3-macOS-arm64.zip)（2.1 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.3/Pointo-1.4.3-macOS-x86_64.dmg)（5.2 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.3/Pointo-1.4.3-macOS-x86_64.zip)（2.1 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -83,7 +83,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.4.2)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.4.3)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 

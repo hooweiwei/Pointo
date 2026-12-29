@@ -418,6 +418,15 @@ func runChecks() {
       && Bar.compact(width: 750, pinned: 3), "compact layout accounts for pinned actions")
   check(e.hosting!.fittingSize.width == 647 + 52, "main toolbar width with shadow")
   capture(e.hosting!, "bar")
+  func pendingCanvasDraw() -> Bool {
+    e.canvas.needsDisplay || e.canvas.layer?.needsDisplay() == true
+  }
+  e.canvas.displayIfNeeded()
+  e.canvas.layer?.displayIfNeeded()
+  e.choose(.line)
+  check(!pendingCanvasDraw(), "tool switch without selection leaves canvas clean")
+  e.refresh()
+  check(pendingCanvasDraw(), "content refresh invalidates canvas")
   for tool in Tool.lines + Tool.shapes + [.blur, .mosaic, .redact, .text] {
     e.choose(tool)
     pump()
@@ -539,6 +548,15 @@ func runChecks() {
       check(renderer.output([mark]) != nil && renderer.blurBytes <= 8 * 1024 * 1024, "blur budget")
     }
   }
+  let mask = Mark(tool: .mosaic, style: Style(), a: .zero, b: CGPoint(x: 300, y: 200))
+  _ = renderer.output([mask])
+  let singleCost = renderer.blurBytes
+  var moved = mask
+  moved.move(100, 100, in: renderer.bounds)
+  _ = renderer.output([mask, moved])
+  check(singleCost > 0 && renderer.blurBytes == 2 * singleCost, "retain both live mask patches")
+  _ = renderer.output([moved])
+  check(renderer.blurBytes == singleCost, "discard removed patch while another mask remains")
   _ = renderer.output([Mark(tool: .arrow, style: Style(), a: .zero, b: CGPoint(x: 15, y: 15))])
   check(renderer.blurBytes == 0, "unused blur patches discarded")
   e.sample(CGPoint(x: 10, y: 20), lock: false)

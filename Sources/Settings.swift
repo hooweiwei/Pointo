@@ -244,6 +244,15 @@ extension View {
       self
     }
   }
+  fileprivate func keyRow(first: Bool, last: Bool) -> some View {
+    self.frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, 10)
+      .overlay(alignment: .bottom) { if !last { Divider().padding(.horizontal, 10) } }
+      .background(
+        Color.primary.opacity(0.035),
+        in: UnevenRoundedRectangle(
+          topLeadingRadius: first ? 10 : 0, bottomLeadingRadius: last ? 10 : 0,
+          bottomTrailingRadius: last ? 10 : 0, topTrailingRadius: first ? 10 : 0))
+  }
   fileprivate func settingsTitle() -> some View {
     font(.headline).accessibilityAddTraits(.isHeader)
   }
@@ -457,16 +466,22 @@ struct SettingsView: View {
   var body: some View {
     HStack(spacing: 0) {
       SettingsSidebar(page: $navigation.page)
-      Form {
-        switch page {
-        case .general: general
-        case .keys: keys
-        case .style: styles
-        case .language: language
-        case .flows: workflow
-        case .about: about
+      Group {
+        if page == .keys {
+          ScrollView { LazyVStack(alignment: .leading, spacing: 0) { keys }.padding(20) }
+        } else {
+          Form {
+            switch page {
+            case .general: general
+            case .keys: EmptyView()
+            case .style: styles
+            case .language: language
+            case .flows: workflow
+            case .about: about
+            }
+          }.formStyle(.grouped)
         }
-      }.formStyle(.grouped).id(page)
+      }.id(page)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, SettingsWindow.headerHeight, for: .scrollContent)
         .contentMargins(.top, SettingsWindow.headerHeight, for: .scrollIndicators)
@@ -622,19 +637,28 @@ struct SettingsView: View {
   }
   @ViewBuilder var keys: some View {
     keyGroup("全局快捷键", "可从菜单栏或用快捷键主动接图。Pointo 不监听剪贴板和截图目录。", group: 0, commands: globalCommands)
-    card {
-      setting("系统截屏快捷键", "系统设置 → 键盘 → 键盘快捷键 → 截屏") {
-        Button("打开系统设置…") { openSettings("keyboard") }
-      }
-    }
+    HStack {
+      VStack(alignment: .leading) {
+        Text("系统截屏快捷键")
+        Text("系统设置 → 键盘 → 键盘快捷键 → 截屏").settingsNote()
+      }.padding(.vertical, 8)
+      Spacer()
+      Button("打开系统设置…") { openSettings("keyboard") }
+    }.keyRow(first: true, last: true).padding(.bottom, 24)
     keyGroup("编辑器", "工具栏与图片操作，输入文字时暂停工具切换。", group: 1, commands: editorCommands)
-    card("常用键位", detail: "只读速查") {
-      ForEach(Self.reference.indices, id: \.self) { i in
-        let (label, value) = Self.reference[i]
-        LabeledContent(label) {
-          Text(value).font(.system(size: 13))
-        }.accessibilityElement(children: .combine)
-      }
+    HStack {
+      Text("常用键位").settingsTitle()
+      Spacer()
+      Text("只读速查").settingsNote()
+    }.padding(.bottom, 8)
+    ForEach(Self.reference.indices, id: \.self) { i in
+      let (label, value) = Self.reference[i]
+      HStack {
+        Text(label)
+        Spacer()
+        Text(value).font(.system(size: 13))
+      }.accessibilityElement(children: .combine).keyRow(
+        first: i == 0, last: i == Self.reference.count - 1)
     }
   }
   private static let reference = [
@@ -646,21 +670,11 @@ struct SettingsView: View {
   func keyGroup(_ title: String, _ note: String, group: Int, commands: [String]) -> some View {
     let recording = p.recording.map(commands.contains) ?? false
     let columns = group + 1
-    return Section {
-      ForEach(Array(stride(from: 0, to: commands.count, by: columns)), id: \.self) { i in
-        HStack(spacing: 12) {
-          shortcut(commands[i], global: group == 0)
-          if columns == 2 {
-            Divider().frame(height: 20)
-            if i + 1 < commands.count {
-              shortcut(commands[i + 1], global: false)
-            } else {
-              Color.clear.frame(maxWidth: .infinity)
-            }
-          }
-        }
-      }
-    } header: {
+    // LazyVStack shares one identity space across both groups. Row indices would collide.
+    let rows = stride(from: 0, to: commands.count, by: columns).map {
+      Array(commands.dropFirst($0).prefix(columns))
+    }
+    return Group {
       VStack(alignment: .leading, spacing: 3) {
         HStack {
           Text(title).settingsTitle()
@@ -671,7 +685,22 @@ struct SettingsView: View {
         Text(recording ? (p.warning.isEmpty ? "请按下组合键，Esc 取消，Delete 清除。" : p.warning) : note)
           .font(.callout).foregroundStyle(
             recording && !p.warning.isEmpty ? Color.orange : Color.secondary)
+      }.padding(.bottom, 8)
+
+      ForEach(rows, id: \.self) { row in
+        HStack(spacing: 12) {
+          shortcut(row[0], global: group == 0)
+          if columns == 2 {
+            Divider().frame(height: 20)
+            if row.count > 1 {
+              shortcut(row[1], global: false)
+            } else {
+              Color.clear.frame(maxWidth: .infinity)
+            }
+          }
+        }.keyRow(first: row == rows.first, last: row == rows.last)
       }
+      Spacer().frame(height: 20).accessibilityHidden(true)
     }
   }
   func shortcut(_ n: String, global: Bool) -> some View {

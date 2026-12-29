@@ -267,7 +267,7 @@ struct Bar: View {
         divider
         chip(f, editor.format == f) {
           editor.format = f
-          editor.refresh()
+          editor.refreshToolbar()
         }
       }
     } else if kind == .select {

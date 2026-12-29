@@ -445,9 +445,16 @@ final class Renderer {
       cg.draw(bitmap, in: CGRect(origin: .zero, size: rect.size), byTiling: false)
       cg.restoreGState()
     }
-    if !patches.isEmpty && !marks.contains(where: { $0.tool == .blur || $0.tool == .mosaic }) {
-      patches.removeAll()
-      blurBytes = 0
+    // Moving or resizing a mask invalidates its old patch even if other masks remain.
+    if !patches.isEmpty {
+      let imageBounds = bounds
+      patches.removeAll { patch in
+        !marks.contains { mark in
+          mark.tool == patch.tool && mark.style.strength == patch.strength
+            && mark.box.integral.intersection(imageBounds) == patch.rect
+        }
+      }
+      blurBytes = patches.reduce(0) { $0 + $1.cost }
     }
     draw(image, in: bounds)
     for m in marks where m.tool == .blur || m.tool == .mosaic {
