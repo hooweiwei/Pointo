@@ -261,14 +261,7 @@ extension AppController {
   func capture(
     long: Bool = false, fullScreen: Bool = false, repeating: Bool = false, delay: Int = 0
   ) {
-    guard CGPreflightScreenCaptureAccess() else {
-      if CGRequestScreenCaptureAccess() == false,
-        pointoAlert("截图需要屏幕录制权限", "也可以使用系统截屏，再从 Pointo 菜单手动打开图片。", ["打开系统设置", "取消"]) == 0
-      {
-        openSettings("Privacy_ScreenCapture")
-      }
-      return
-    }
+    guard ScreenAccess.shared.canCapture() else { return }
     if repeating, let last = RepeatArea.last {
       for screen in NSScreen.screens {
         guard
@@ -378,6 +371,7 @@ extension AppController {
           date, target: target, display: CGDisplayBounds(id), content: content)
         let image = try await SCScreenshotManager.captureImage(
           contentFilter: filter, configuration: cfg)
+        ScreenAccess.shared.captureSucceeded()
         let name = generateName()
         let anchor = CGRect(
           x: screen.frame.minX + region.minX, y: screen.frame.maxY - region.maxY,
@@ -401,7 +395,11 @@ extension AppController {
           }
         }
         open(image, anchor: anchor, name: name, area: area)
-      } catch { pointoAlert("截图失败", error.localizedDescription) }
+      } catch {
+        if !ScreenAccess.shared.handleDenial(error) {
+          pointoAlert("截图失败", error.localizedDescription)
+        }
+      }
     }
   }
 }

@@ -468,7 +468,7 @@ struct SettingsView: View {
   @ObservedObject var navigation: SettingsNavigation
   private var page: Page { navigation.page }
   @State private var overlapsHeader = false
-  @State private var allowed = CGPreflightScreenCaptureAccess()
+  @ObservedObject private var access = ScreenAccess.shared
   @State var login = SMAppService.mainApp.status
   @State var folder = defaults.url(forKey: "folder")
   @State var fixed = defaults.bool(forKey: "fixedFolder")
@@ -516,6 +516,7 @@ struct SettingsView: View {
         }.frame(maxWidth: .infinity)
     }.frame(minWidth: 600, minHeight: 346).ignoresSafeArea()
       .toggleStyle(.switch)
+      .onAppear { access.refresh() }
       .onChange(of: page) { _, _ in
         overlapsHeader = false
         p.recording = nil
@@ -524,7 +525,7 @@ struct SettingsView: View {
       .onReceive(
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
       ) { _ in
-        allowed = CGPreflightScreenCaptureAccess()
+        access.refresh()
         login = SMAppService.mainApp.status
       }
   }
@@ -615,11 +616,18 @@ struct SettingsView: View {
       switchRow("隐藏菜单栏图标", "重新打开 Pointo.app 可回到设置。", $p.hidden)
     }
     card("截图并标注") {
-      setting("屏幕录制权限", allowed ? "已允许截图。" : "未授权。仍可手动打开文件或标注剪贴板图片。", warning: !allowed) {
-        Button {
-          openSettings("Privacy_ScreenCapture")
-        } label: {
-          Text("打开系统设置…")
+      setting(
+        "屏幕录制权限", access.resetting ? "正在重置…" : access.allowed ? "已允许截图。" : "尚未获得权限，可用剪贴板标注。",
+        warning: !access.allowed
+      ) {
+        HStack {
+          Button("重新授权…") { access.confirmRepair() }
+          Button("打开系统设置…") { access.openPermissions() }
+        }.disabled(access.resetting)
+      }
+      if access.needsRestart && !access.resetting {
+        setting("已打开开关？", "若仍无法截图，请重启 Pointo 使授权生效。") {
+          Button("重启 Pointo…") { controller.restartForPermission() }
         }
       }
       switchRow("自动吸附窗口", "单击截取高亮窗口，拖动自由框选。按空格临时切换。", $p.snapWindows)

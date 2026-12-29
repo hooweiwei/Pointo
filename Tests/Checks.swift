@@ -1,3 +1,4 @@
+import ScreenCaptureKit
 import SwiftUI
 
 func runChecks() {
@@ -119,6 +120,86 @@ func runChecks() {
       .max()!
     check(delta <= 1, "halo alpha matches reference at \(width)x\(height), max delta \(delta)")
   }
+  func checkScreenAccess() {
+    var granted = false
+    var permitsReset = false
+    var resetSucceeds = true
+    var authorize = false
+    var requests = 0
+    var resets = 0
+    var settings = 0
+    var prompts = 0
+    let access = ScreenAccess(
+      upgraded: true, preflight: { granted },
+      request: {
+        requests += 1
+        granted = authorize
+        return granted
+      },
+      reset: {
+        resets += 1
+        return resetSucceeds
+      }, settings: { settings += 1 },
+      alert: { _, _, buttons in
+        prompts += 1
+        return buttons.first == "重新授权" && permitsReset ? 0 : 1
+      })
+    check(
+      ScreenAccess.resetArguments == ["reset", "ScreenCapture", "com.weiwei.pointo"],
+      "reset targets only Pointo screen capture")
+    check(
+      !access.canCapture() && prompts == 1 && requests == 0 && resets == 0,
+      "upgrade denial offers help without resetting")
+    access.confirmRepair()
+    check(!access.resetting && resets == 0, "cancel leaves authorization untouched")
+    permitsReset = true
+    access.confirmRepair()
+    access.confirmRepair()
+    check(access.resetting && !access.canCapture(), "block concurrent repairs and captures")
+    pump()
+    check(
+      resets == 1 && requests == 1 && settings == 1 && access.needsRestart && !access.allowed,
+      "repair requests consent and offers settings")
+    granted = true
+    access.refresh()
+    check(
+      access.allowed && !access.needsRestart && access.canCapture() && requests == 1,
+      "permission refresh after returning from System Settings")
+    resetSucceeds = false
+    access.confirmRepair()
+    pump()
+    check(
+      resets == 2 && requests == 1 && !access.resetting && access.allowed,
+      "failed reset preserves reported access")
+    resetSucceeds = true
+    authorize = true
+    access.confirmRepair()
+    pump()
+    check(
+      access.allowed && !access.needsRestart && requests == 2 && settings == 1,
+      "confirmed repair with immediate grant")
+    check(
+      !access.handleDenial(URLError(.timedOut)), "non-permission errors retain original diagnostics"
+    )
+    check(
+      access.handleDenial(NSError(domain: SCStreamErrorDomain, code: -3801)) && access.needsRestart,
+      "capture denial despite preflight offers repair")
+    access.refresh()
+    check(
+      !access.allowed && access.needsRestart && access.canCapture(),
+      "stale preflight cannot hide denial but permits explicit retry")
+    access.captureSucceeded()
+    check(access.allowed && !access.needsRestart, "successful retry clears stale denial")
+    granted = false
+    let fresh = ScreenAccess(
+      upgraded: false, preflight: { granted },
+      request: {
+        granted = true
+        return true
+      }, reset: { fatalError() }, settings: { fatalError() }, alert: { _, _, _ in fatalError() })
+    check(fresh.canCapture(), "first grant continues capture without reset")
+  }
+  checkScreenAccess()
   let now = Date()
   check(
     UpdateChecker.remaining(since: nil, now: now) == 0

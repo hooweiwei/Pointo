@@ -129,6 +129,7 @@ final class ScrollSession: ObservableObject {
           let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter, configuration: cfg)
           try Task.checkCancellation()
+          if preview == nil { ScreenAccess.shared.captureSucceeded() }
           let direction = upward
           let (step, thumb, dimensions) = try await Self.ingest(
             image, into: stitch, upward: direction)
@@ -185,7 +186,9 @@ final class ScrollSession: ObservableObject {
           stop("采集已停止，可保留已拼接部分")
         } else {
           cancel()
-          pointoAlert("长截图失败", error.localizedDescription)
+          if !ScreenAccess.shared.handleDenial(error) {
+            pointoAlert("长截图失败", error.localizedDescription)
+          }
         }
       }
     }

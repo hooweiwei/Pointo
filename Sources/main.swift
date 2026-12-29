@@ -156,6 +156,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     editor?.refresh()
   }
   func windowDidResignKey(_ notification: Notification) { prefs.recording = nil }
+  private var restartRequested = false
+  func restartForPermission() {
+    guard !testing, !capturing, selector == nil, scrolling == nil, delayTimer == nil else {
+      notice("请先完成或取消截图")
+      return
+    }
+    guard pointoAlert("重启 Pointo？", "重启会关闭所有贴图。未保存的标注会在退出前询问。", ["重启", "取消"]) == 0 else { return }
+    restartRequested = true
+    NSApp.terminate(nil)
+    restartRequested = false
+  }
+  func applicationWillTerminate(_ notification: Notification) {
+    guard restartRequested else { return }
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    task.arguments = ["-n", Bundle.main.bundleURL.path]
+    do { try task.run() } catch { pointoAlert("请手动重新打开 Pointo") }
+  }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if Flows.shared.running != nil {
       pointoAlert("快捷指令正在运行", "请等待运行结束后退出。")
