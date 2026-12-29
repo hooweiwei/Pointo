@@ -23,6 +23,7 @@ for arch in arm64 x86_64; do
   [[ "$(lipo -archs "$mounted/Pointo.app/Contents/MacOS/Pointo")" == "$arch" ]]
   cmp LICENSE "$mounted/LICENSE.txt"
   cmp LICENSE "$mounted/Pointo.app/Contents/Resources/LICENSE.txt"
+  cmp Packaging/打开指南.html "$mounted/打开指南.html"
   cmp Packaging/首次打开必读.txt "$mounted/首次打开必读.txt"
   cmp Info.plist "$mounted/Pointo.app/Contents/Info.plist"
   codesign --verify --strict "$mounted/Pointo.app"

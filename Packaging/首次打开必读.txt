@@ -13,7 +13,8 @@
 输入密码或使用 Touch ID 验证，再点「打开」。
 
 方法二　终端（没有「仍要打开」或仍被拦截时）
-仅移除已安装的 Pointo 的隔离标记，不改变 SIP 或全局 Gatekeeper 设置。在「终端」执行
+确认文件可信且校验通过后，双击安装盘里的「打开指南.html」，点「复制命令」。
+也可选中下方整行，按 ⌘C 复制。此命令仅移除已安装的 Pointo 的隔离标记，不改变全局安全设置。
 xattr -dr com.apple.quarantine /Applications/Pointo.app
-仅在提示权限不足时执行下一行。输入管理员密码时终端不显示字符，属正常现象。
-sudo xattr -dr com.apple.quarantine /Applications/Pointo.app
+按 ⌘ 空格，输入「终端」，按回车打开。按 ⌘V 粘贴，核对命令后按回车。
+若无报错，从「应用程序」重新打开 Pointo。若提示权限不足，请联系 Mac 管理员。

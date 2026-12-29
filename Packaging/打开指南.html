@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>首次打开 Pointo</title>
+<style>
+:root{color-scheme:light dark;--card:white;--muted:#535963;--bg:#f5f5f7}
+@media(prefers-color-scheme:dark){:root{--card:#27282b;--muted:#c1c6cf;--bg:#191a1d}}
+body{font:16px/1.6 system-ui,sans-serif;background:var(--bg);margin:4vh auto;padding:0 18px;max-width:720px}
+h1{font-size:28px;margin-bottom:8px}h2{font-size:18px;margin:0}
+section{background:var(--card);padding:20px 24px;border-radius:16px;margin:16px 0}
+p{margin:8px 0;color:var(--muted)}ol{margin:8px 0;padding-left:1.4em}
+code{display:block;user-select:all;-webkit-user-select:all;background:var(--bg);border-radius:8px;padding:12px;font:15px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;margin:12px 0}
+button{background:#06c;color:white;font:inherit;border:none;border-radius:9px;padding:7px 16px;cursor:pointer}
+button:hover{background:#0054ad}#status{font-size:14px;margin-left:10px}
+</style>
+<main>
+<h1>首次打开 Pointo</h1>
+<p>将 Pointo 拖入「应用程序」，推出安装盘，再从「应用程序」打开。若提示「无法验证开发者」或「已损坏」，请点「取消」。</p>
+<p>本版使用临时签名，未经 Apple 公证。请确认来自 Pointo 官方 GitHub 发布页，并核对安装包的 SHA-256。来源不明、校验不符或系统提示恶意软件时，请停止安装。</p>
+<section>
+<h2>先试试系统设置</h2>
+<ol><li>打开「系统设置 → 隐私与安全性」，向下滚动至「安全性」。</li>
+<li>找到 Pointo，点「仍要打开」，用密码或 Touch ID 验证后点「打开」。</li></ol>
+</section>
+<section>
+<h2>没有「仍要打开」或仍被拦截？</h2>
+<p>确认文件可信且校验通过后，可手动移除已安装的 Pointo 的隔离标记。这会跳过该副本的隔离检查，不改变系统全局安全设置。</p>
+<code id="command">xattr -dr com.apple.quarantine /Applications/Pointo.app</code>
+<button type="button" hidden>复制命令</button><span id="status" role="status" aria-live="polite">也可选中上方整行，按 ⌘C 复制。</span>
+<ol><li>按 ⌘ 空格，输入「终端」，按回车打开。</li>
+<li>按 ⌘V 粘贴，确认与上方命令一致，再按回车。</li>
+<li>若没有出现错误，从「应用程序」重新打开 Pointo。</li></ol>
+<p>若提示权限不足，请联系 Mac 管理员。无需输入管理员密码或关闭系统安全功能。</p>
+</section>
+</main>
+<script>
+const button = document.querySelector('button');
+const command = document.getElementById('command');
+const feedback = document.getElementById('status');
+button.hidden = false;
+button.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(command.textContent);
+    feedback.textContent = '已复制。接下来按 ⌘ 空格，搜索「终端」。';
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(command);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    feedback.textContent = '浏览器未允许自动复制，已选中命令，请按 ⌘C。';
+  }
+};
+</script>
+</html>

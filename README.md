@@ -64,7 +64,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 | 项目 | 实测结果 |
 | --- | --- |
-| DMG 安装包 | arm64 约 5.1 MiB，x86_64 约 5.1 MiB |
+| DMG 安装包 | arm64 约 5.0 MiB，x86_64 约 5.0 MiB |
 | 只驻留菜单栏 | 内存足迹 13–14 MB |
 | 菜单栏待机 CPU | 60 秒内累计 CPU 时间增加约 0.01 秒 |
 
@@ -72,10 +72,10 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.4.6（Build 14） | 备用下载 |
+| Mac 机型 | Pointo 1.4.7（Build 15） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.6/Pointo-1.4.6-macOS-arm64.dmg)（5.1 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.6/Pointo-1.4.6-macOS-arm64.zip)（2.1 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.6/Pointo-1.4.6-macOS-x86_64.dmg)（5.1 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.6/Pointo-1.4.6-macOS-x86_64.zip)（2.2 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.7/Pointo-1.4.7-macOS-arm64.dmg)（5.0 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.7/Pointo-1.4.7-macOS-arm64.zip)（2.1 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.4.7/Pointo-1.4.7-macOS-x86_64.dmg)（5.0 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.4.7/Pointo-1.4.7-macOS-x86_64.zip)（2.2 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -83,7 +83,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.4.6)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.4.7)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 
@@ -91,17 +91,17 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 **方法二　使用终端（没有「仍要打开」或仍被拦截时）**
 
-确认来源和校验值后，在「终端」执行以下命令。它仅移除已安装的 Pointo 的隔离标记，不改变 SIP 或全局 Gatekeeper 设置。
+确认来源和校验值后，双击安装盘里的「打开指南.html」，点「复制命令」。已推出安装盘时可重新打开 DMG。使用 ZIP 或浏览器限制复制时，也可手动选中下方整行并按 ⌘C。
+
+此命令会移除已安装的 Pointo 的隔离标记，跳过该副本的隔离检查，不改变 SIP 或全局 Gatekeeper 设置。
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Pointo.app
 ```
 
-仅在提示权限不足时使用下方命令。输入管理员密码时终端不显示字符，属正常现象。执行后从「应用程序」重新打开 Pointo。
-
-```sh
-sudo xattr -dr com.apple.quarantine /Applications/Pointo.app
-```
+1. 按 ⌘ 空格，输入「终端」，按回车打开。
+2. 按 ⌘V 粘贴，核对命令后按回车。
+3. 若无报错，从「应用程序」重新打开 Pointo。若提示权限不足，请联系 Mac 管理员。
 
 ### 开始使用
 

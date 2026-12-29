@@ -5,21 +5,17 @@ let lines = try String(contentsOfFile: "Packaging/首次打开必读.txt", encod
   .split(separator: "\n").map(String.init)
 // Keep the lower right column clear for Finder's hidden volume assets.
 // The title, path and status bars can consume about 90 pt of the 620 pt window.
-let commands = lines.filter { $0.contains("xattr -dr") }
-precondition(commands.count == 2)
 let guidance = [
   "首次打开时遇到拦截",
   "本版使用临时签名，未经 Developer ID 签名和 Apple 公证。",
   "若提示「已损坏」或「无法验证开发者」，请点「取消」，不要移到废纸篓。",
   "请核对官方发布页的 SHA-256。校验不符或系统提示恶意软件时，请停止安装。",
-  "方法一　系统设置（推荐）",
-  "在「系统设置 → 隐私与安全性 → 安全性」中找到 Pointo，点「仍要打开」。",
-  "输入密码或使用 Touch ID 验证，再点「打开」。",
-  "方法二　终端（没有「仍要打开」或仍被拦截时）",
-  "仅移除 Pointo 的隔离标记，不改变 SIP 或全局 Gatekeeper 设置。",
-  commands[0],
-  "仅在权限不足时执行下行命令。输入管理员密码时，终端不显示字符属正常现象。",
-  commands[1],
+  "先试试系统设置",
+  "打开「系统设置 → 隐私与安全性」，向下滚动至「安全性」。",
+  "找到 Pointo，点「仍要打开」，用密码或 Touch ID 验证后点「打开」。",
+  "没有「仍要打开」或仍被拦截？",
+  "双击上方的「打开指南.html」，在浏览器中点「复制命令」。",
+  "指南会带你打开终端并完成操作。若已推出安装盘，重新打开 DMG 即可。",
 ]
 for scale in [1, 2] {
   let bitmap = NSBitmapImageRep(
@@ -47,21 +43,18 @@ for scale in [1, 2] {
   label(lines[0], top: 16, font: .systemFont(ofSize: 22, weight: .semibold), centered: true)
   label(lines[1], top: 51, font: .systemFont(ofSize: 14), centered: true)
   var top: CGFloat = 204
-  for line in guidance {
-    let heading = line.hasPrefix("首次") || line.hasPrefix("方法")
-    let command = line.contains("xattr -dr")
-    if heading { top += 9 }
-    let font: NSFont = command ? .monospacedSystemFont(ofSize: 15, weight: .medium)
-      : .systemFont(ofSize: heading ? 16 : 14, weight: heading ? .semibold : .regular)
-    label(line, top: top, font: font)
-    top += heading || command ? 25 : 21
+  for (index, line) in guidance.enumerated() {
+    let heading = [0, 4, 7].contains(index)
+    if heading { top += 15 }
+    label(line, top: top, font: .systemFont(ofSize: heading ? 16 : 14, weight: heading ? .semibold : .regular))
+    top += heading ? 28 : 22
   }
   let arrow = NSBezierPath()
-  arrow.move(to: NSPoint(x: 200, y: 490))
-  arrow.line(to: NSPoint(x: 260, y: 490))
-  arrow.move(to: NSPoint(x: 243, y: 507))
-  arrow.line(to: NSPoint(x: 260, y: 490))
-  arrow.line(to: NSPoint(x: 243, y: 473))
+  arrow.move(to: NSPoint(x: 153, y: 490))
+  arrow.line(to: NSPoint(x: 213, y: 490))
+  arrow.move(to: NSPoint(x: 196, y: 507))
+  arrow.line(to: NSPoint(x: 213, y: 490))
+  arrow.line(to: NSPoint(x: 196, y: 473))
   arrow.lineCapStyle = .round
   arrow.lineJoinStyle = .round
   arrow.lineWidth = 4
