@@ -1065,7 +1065,8 @@ func runChecks() {
       check(false, "missing sidebar")
       return
     }
-    let square = (1...Page.allCases.count).allSatisfy { index in
+    check(list.numberOfRows == Page.allCases.count, "sidebar contains only categories")
+    let square = Page.allCases.indices.allSatisfy { index in
       guard
         let cell = list.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSTableCellView,
         let glyph = cell.imageView, let tile = glyph.superview
@@ -1091,6 +1092,9 @@ func runChecks() {
     w.appearance = NSAppearance(named: .aqua)
     pump()
     checkSidebarTiles(w)
+    check(
+      findSidebar(w.contentView!)?.selectedRow == Page.allCases.firstIndex(of: page),
+      "sidebar selects " + page.rawValue)
     capture(w.contentView!, page.rawValue)
     if ProcessInfo.processInfo.environment["POINTO_CHECK_DIR"] != nil {
       w.appearance = NSAppearance(named: .darkAqua)
@@ -1253,11 +1257,27 @@ func runChecks() {
       check(w.firstResponder === sidebar, "sidebar receives keyboard focus")
       // AppKit tracks outline clicks in its own event loop. Verify the hit target
       // and dispatch selection through the same native row without global input.
-      let row = sidebar.rect(ofRow: 3)
+      func arrow(_ code: UInt16, _ character: String) {
+        let event = NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+          context: nil,
+          characters: character, charactersIgnoringModifiers: character, isARepeat: false,
+          keyCode: code)!
+        sidebar.keyDown(with: event)
+      }
+      arrow(125, "\u{F701}")
+      pump()
+      check(sidebar.selectedRow == 1, "arrow down selects shortcuts")
+      arrow(126, "\u{F700}")
+      pump()
+      check(sidebar.selectedRow == 0, "arrow up returns to general")
+      let styleRow = Page.allCases.firstIndex(of: .style)!
+      let row = sidebar.rect(ofRow: styleRow)
       let point = NSPoint(x: row.maxX - 24, y: row.midY)
       let hit = w.contentView!.hitTest(sidebar.convert(point, to: nil))
       check(
-        hit?.isDescendant(of: sidebar) == true && sidebar.row(at: point) == 3,
+        hit?.isDescendant(of: sidebar) == true && sidebar.row(at: point) == styleRow,
         "sidebar row hit beyond label")
       sidebar.selectRowIndexes(
         IndexSet(integer: sidebar.row(at: point)), byExtendingSelection: false)

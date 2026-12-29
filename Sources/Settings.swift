@@ -116,13 +116,13 @@ private struct CategoryList: NSViewRepresentable {
     override func drawSelection(in dirtyRect: NSRect) {
       (isEmphasized
         ? NSColor.controlAccentColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
-      NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 8, yRadius: 8).fill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 10, dy: 1), xRadius: 8, yRadius: 8).fill()
     }
   }
   final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var page: Binding<Page>
     // Use stable object identities so AppKit can preserve the keyboard selection.
-    let rows = (["偏好设置"] + Page.allCases.map(\.rawValue)).map { $0 as NSString }
+    let rows = Page.allCases.map { $0.rawValue as NSString }
     init(_ page: Binding<Page>) { self.page = page }
     func outlineView(_ view: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
       item == nil ? rows.count : 0
@@ -131,61 +131,48 @@ private struct CategoryList: NSViewRepresentable {
       rows[index]
     }
     func outlineView(_ view: NSOutlineView, isItemExpandable item: Any) -> Bool { false }
-    func outlineView(_ view: NSOutlineView, isGroupItem item: Any) -> Bool {
-      item as? NSString == rows[0]
-    }
-    func outlineView(_ view: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-      item as? NSString != rows[0]
-    }
-    func outlineView(_ view: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-      item as? NSString == rows[0] ? 20 : 30
-    }
     func outlineView(_ view: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { Row() }
     func outlineViewSelectionDidChange(_ notification: Notification) {
-      guard let outline = notification.object as? NSOutlineView, outline.selectedRow > 0 else {
+      guard let outline = notification.object as? NSOutlineView,
+        Page.allCases.indices.contains(outline.selectedRow)
+      else {
         return
       }
-      let next = Page.allCases[outline.selectedRow - 1]
+      let next = Page.allCases[outline.selectedRow]
       if page.wrappedValue != next { page.wrappedValue = next }
     }
     func outlineView(_ view: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
-      guard let name = item as? String else { return nil }
+      guard let name = item as? String, let category = Page(rawValue: name) else { return nil }
       let cell = NSTableCellView()
       let title = NSTextField(labelWithString: name)
       title.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(title)
       cell.textField = title
       title.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
-      if let category = Page(rawValue: name) {
-        // SF Symbols have varying alignment insets. Constrain the colored tile
-        // independently so its visible frame stays square for every category.
-        let tile = NSView()
-        tile.translatesAutoresizingMaskIntoConstraints = false
-        tile.wantsLayer = true
-        tile.layer?.cornerRadius = 4
-        tile.layer?.backgroundColor = NSColor(category.tile).cgColor
-        tile.setAccessibilityElement(false)
-        let glyph = Glyph(frame: NSRect(x: 2, y: 2, width: 11, height: 11))
-        glyph.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: nil)?
-          .withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: 40, weight: .medium)
-              .applying(.init(paletteColors: [.white])))
-        glyph.setAccessibilityElement(false)
-        tile.addSubview(glyph)
-        cell.addSubview(tile)
-        cell.imageView = glyph
-        NSLayoutConstraint.activate([
-          tile.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-          tile.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-          tile.widthAnchor.constraint(equalToConstant: 15),
-          tile.heightAnchor.constraint(equalToConstant: 15),
-          title.leadingAnchor.constraint(equalTo: tile.trailingAnchor, constant: 8),
-        ])
-      } else {
-        title.font = .systemFont(ofSize: 11, weight: .semibold)
-        title.textColor = .secondaryLabelColor
-        title.leadingAnchor.constraint(equalTo: cell.leadingAnchor).isActive = true
-      }
+      // SF Symbols have varying alignment insets. Constrain the colored tile
+      // independently so its visible frame stays square for every category.
+      let tile = NSView()
+      tile.translatesAutoresizingMaskIntoConstraints = false
+      tile.wantsLayer = true
+      tile.layer?.cornerRadius = 4
+      tile.layer?.backgroundColor = NSColor(category.tile).cgColor
+      tile.setAccessibilityElement(false)
+      let glyph = Glyph(frame: NSRect(x: 2, y: 2, width: 11, height: 11))
+      glyph.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(
+          NSImage.SymbolConfiguration(pointSize: 40, weight: .medium)
+            .applying(.init(paletteColors: [.white])))
+      glyph.setAccessibilityElement(false)
+      tile.addSubview(glyph)
+      cell.addSubview(tile)
+      cell.imageView = glyph
+      NSLayoutConstraint.activate([
+        tile.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+        tile.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        tile.widthAnchor.constraint(equalToConstant: 15),
+        tile.heightAnchor.constraint(equalToConstant: 15),
+        title.leadingAnchor.constraint(equalTo: tile.trailingAnchor, constant: 8),
+      ])
       return cell
     }
   }
@@ -212,6 +199,7 @@ private struct CategoryList: NSViewRepresentable {
     list.headerView = nil
     list.indentationPerLevel = 0
     list.intercellSpacing = .zero
+    list.rowHeight = 30
     list.allowsEmptySelection = false
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("category"))
     list.addTableColumn(column)
@@ -229,10 +217,21 @@ private struct CategoryList: NSViewRepresentable {
     context.coordinator.page = $page
     guard let list = scroll.documentView as? NSOutlineView,
       let i = Page.allCases.firstIndex(of: page),
-      list.selectedRow != i + 1
+      list.selectedRow != i
     else { return }
-    list.selectRowIndexes(IndexSet(integer: i + 1), byExtendingSelection: false)
-    list.scrollRowToVisible(i + 1)
+    list.selectRowIndexes(IndexSet(integer: i), byExtendingSelection: false)
+    list.scrollRowToVisible(i)
+  }
+}
+
+private struct SettingsSeparator: View {
+  @Environment(\.pixelLength) private var pixel
+  let axis: Axis
+
+  var body: some View {
+    Color(nsColor: .separatorColor).opacity(0.65)
+      .frame(width: axis == .vertical ? pixel : nil, height: axis == .horizontal ? pixel : nil)
+      .allowsHitTesting(false).accessibilityHidden(true)
   }
 }
 
@@ -250,7 +249,7 @@ private struct SettingsSidebar: View {
       Text("Pointo \(appVersion)").font(.caption).foregroundStyle(.secondary)
         .padding(.leading, 20).padding(.bottom, 18)
     }.frame(width: 228).background(.regularMaterial)
-      .overlay(alignment: .trailing) { Divider() }
+      .overlay(alignment: .trailing) { SettingsSeparator(axis: .vertical) }
   }
 }
 extension View {
@@ -508,7 +507,7 @@ struct SettingsView: View {
               if overlapsHeader {
                 Rectangle().fill(.regularMaterial)
                   .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.45))
-                  .overlay(alignment: .bottom) { Divider() }
+                  .overlay(alignment: .bottom) { SettingsSeparator(axis: .horizontal) }
               } else {
                 Color(nsColor: .windowBackgroundColor)
               }
