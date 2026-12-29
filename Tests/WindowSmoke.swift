@@ -1,0 +1,121 @@
+import AppKit
+
+// Runs only in the temporary app created by window-smoke.sh.
+func windowSmoke() {
+  setbuf(stdout, nil)
+  let c = controller
+  let b = WindowBridge.shared
+  if ProcessInfo.processInfo.environment["WINDOW_FAIL_START"] == "1" {
+    if WindowBridge.child { exit(3) }
+    DispatchQueue.main.async { c.settings(.general) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+      precondition(!b.remote && !b.canRoute && c.prefsWindow != nil)
+      c.prefsWindow?.close()
+      defaults.removePersistentDomain(forName: Bundle.main.bundleIdentifier!)
+      print("PASS startup recovery")
+      exit(0)
+    }
+    return
+  }
+  let single = defaults.bool(forKey: "singleProcess")
+  let start = ProcessInfo.processInfo.systemUptime
+  func elapsed() -> Double { ProcessInfo.processInfo.systemUptime - start }
+  var phase = 0
+  var uiPhase = 0
+  var cycles = 0
+  var closed = 0.0
+  var childPID: pid_t?
+  if !WindowBridge.child {
+    defaults.set(true, forKey: "migrated")
+    defaults.synchronize()
+  }
+  Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+    autoreleasepool {
+      if elapsed() > 24 {
+        print("timeout", phase, uiPhase, WindowBridge.child, b.state as Any)
+        exit(1)
+      }
+      if WindowBridge.child || single {
+        if WindowBridge.child { precondition(c.status == nil) }
+        if uiPhase == 0, let win = c.prefsWindow {
+          c.prefs.allowRecovery = true
+          c.prefs.snapWindows = false
+          win.close()
+          uiPhase = 1
+        } else if uiPhase == 1, let e = c.editor {
+          precondition(e.renderer.image.width == 3840 && e.name == "Test.png")
+          e.sheet.marks.append(
+            Mark(tool: .arrow, style: Style(), a: .zero, b: CGPoint(x: 150, y: 150)))
+          guard let output = e.output() else { exit(2) }
+          RecentEdit.shared.remember(e)
+          c.pin(output, e.name)
+          e.close()
+          uiPhase = 2
+        } else if uiPhase == 2, let p = c.pins.first, !p.panel.isVisible {
+          p.closePin()
+          uiPhase = 1
+        }
+        if WindowBridge.child { return }
+      } else {
+        precondition(c.editor == nil && c.prefsWindow == nil && c.pins.isEmpty)
+      }
+      switch phase {
+      case 0:
+        print(single ? "single" : "split", "host", getpid(), footprint())
+        c.settings(.general)
+        phase = 1
+      case 1 where c.prefs.allowRecovery && !c.prefs.snapWindows:
+        if cycles == 0 { childPID = b.pid }
+        if !single { precondition(childPID != nil && b.pid == childPID) }
+        let ctx = CGContext(
+          data: nil, width: 3840, height: 2160, bitsPerComponent: 8, bytesPerRow: 0,
+          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(gray: 0.6, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: 3840, height: 2160))
+        c.open(ctx.makeImage()!, name: "Test.png") { ok in precondition(ok) }
+        phase = 2
+      case 2
+      where (single ? c.pins.first?.panel.isVisible : b.state?.visible) == true
+        && RecentEdit.shared.current != nil:
+        print("pin", cycles + 1, "combined MiB", footprint() + (b.pid.map(footprint) ?? 0))
+        c.invoke(4)
+        phase = 3
+      case 3 where single ? c.pins.isEmpty : b.state?.pins == 0:
+        cycles += 1
+        closed = elapsed()
+        phase = cycles == 6 ? 4 : 1
+      case 4 where elapsed() - closed > 5.5 && !b.remote:
+        print("idle after six sessions", elapsed(), footprint())
+        precondition(single || b.canRoute)
+        precondition(RecentEdit.shared.current?.sheet.marks.count == 1)
+        c.invoke(13)
+        phase = 5
+        uiPhase = 3
+      case 5 where single ? c.editor != nil : b.state?.editor == true:
+        if !single {
+          precondition(b.pid != childPID)
+          b.post(.quit)
+        }
+        print("restored", elapsed())
+        phase = 6
+      case 6 where !b.remote:
+        precondition(single || b.canRoute)
+        defaults.removePersistentDomain(forName: Bundle.main.bundleIdentifier!)
+        defaults.synchronize()
+        print("PASS window lifecycle")
+        exit(0)
+      default: break
+      }
+    }
+  }
+}
+private func footprint(_ pid: pid_t = getpid()) -> Double {
+  var usage = rusage_info_v4()
+  let result = withUnsafeMutablePointer(to: &usage) {
+    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+      proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
+    }
+  }
+  return result == 0 ? Double(usage.ri_phys_footprint) / 1_048_576 : 0
+}

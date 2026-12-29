@@ -24,9 +24,25 @@ final class Draft {
     else { throw Failure("无法暂存原图") }
     try handle.write(contentsOf: data)
     file = handle
+    offset = 0
   }
-  func image() throws -> CGImage {
-    try file.seek(toOffset: 0)
+  private let offset: UInt64
+  init(packet: WindowPacket, sheet: Sheet, name: String, source: URL?) {
+    file = packet.file
+    offset = packet.offset
+    self.sheet = sheet
+    self.name = name
+    self.source = source
+  }
+  func copyOriginal(to target: FileHandle) throws {
+    try file.seek(toOffset: offset)
+    while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty {
+      try target.write(contentsOf: data)
+    }
+  }
+  func image() throws -> CGImage { try Self.read(file, offset: offset) }
+  static func read(_ file: FileHandle, offset: UInt64) throws -> CGImage {
+    try file.seek(toOffset: offset)
     guard let data = try file.readToEnd(),
       let src = CGImageSourceCreateWithData(data as CFData, nil),
       let cg = CGImageSourceCreateImageAtIndex(src, 0, nil)
@@ -56,6 +72,18 @@ final class RecentEdit {
       notice("已输出，但无法暂存原图")
       return
     }
+    guard let draft else { return }
+    if WindowBridge.child {
+      WindowBridge.shared.remember(draft)
+      self.draft = nil
+      return
+    }
+    accept(draft, lifetime: lifetime)
+  }
+  func accept(_ draft: Draft, lifetime: TimeInterval = 600) {
+    clear()
+    guard Preferences.shared.allowRecovery else { return }
+    self.draft = draft
     deadline = Date().addingTimeInterval(lifetime)
     expiry = Timer.scheduledTimer(withTimeInterval: lifetime, repeats: false) { [weak self] _ in
       self?.clear()

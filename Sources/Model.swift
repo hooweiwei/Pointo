@@ -89,7 +89,7 @@ extension CGPoint {
   func distance(_ p: CGPoint) -> CGFloat { hypot(x - p.x, y - p.y) }
   func offset(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint { CGPoint(x: x + dx, y: y + dy) }
 }
-struct Mark: Equatable {
+struct Mark: Codable, Equatable {
   var tool: Tool, style: Style, a: CGPoint, b: CGPoint, points: [CGPoint] = [], text = "",
     number = 1
   // Widths and font sizes are in original image pixels, independent of editor zoom.
@@ -324,7 +324,7 @@ struct Mark: Equatable {
     }
   }
 }
-struct Sheet: Equatable {
+struct Sheet: Codable, Equatable {
   var crop: CGRect?
   var marks: [Mark] = []
   var next = 1
@@ -376,7 +376,7 @@ struct History {
 final class Renderer {
   let image: CGImage
   let bounds: CGRect
-  private lazy var context = CIContext(options: [.cacheIntermediates: false])
+  private(set) var context: CIContext?
   private struct Patch {
     let rect: CGRect
     let strength: Int
@@ -408,7 +408,15 @@ final class Renderer {
     let filter = CIImage(cgImage: crop).clampedToExtent().applyingGaussianBlur(sigma: Double(sigma))
     let output = CGRect(
       x: rect.minX - input.minX, y: input.maxY - rect.maxY, width: rect.width, height: rect.height)
-    return context.createCGImage(filter, from: output)
+    if context == nil { context = CIContext(options: [.cacheIntermediates: false]) }
+    return context?.createCGImage(filter, from: output)
+  }
+
+  func releaseCaches() {
+    patches.removeAll()
+    blurBytes = 0
+    context?.clearCaches()
+    context = nil
   }
 
   private func maskImage(_ rect: CGRect, tool: Tool, strength: Int) -> CGImage? {

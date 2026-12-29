@@ -29,7 +29,8 @@ func runChecks() {
   }
   pump(1)
   report("cold")
-  if mode == "pages" || mode == "scrollPages" {
+  let mixed = mode == "mixed" || mode == "longMixed"
+  if mixed || mode == "pages" || mode == "scrollPages" {
     func detailScroll(_ view: NSView) -> NSScrollView? {
       if let scroll = view as? NSScrollView, scroll.frame.width > 228 { return scroll }
       return view.subviews.lazy.compactMap(detailScroll).first
@@ -55,14 +56,17 @@ func runChecks() {
       pump(1)
       report("closed-\(round)")
     }
-  } else if mode == "settings" {
+  }
+  if mode == "settings" {
     autoreleasepool { controller.settings(.general) }
     pump(0.5)
     autoreleasepool { controller.prefsWindow!.close() }
-  } else {
+  } else if mode != "pages" && mode != "scrollPages" {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
-    for i in 1...(mode == "repeat" ? 101 : 1) {
+    let count = mode == "longMixed" ? 60 : mixed ? 12 : mode == "repeat" ? 101 : 1
+    for i in 1...count {
+      let blur = mode == "blur" || (mixed && i % 3 == 0)
       autoreleasepool {
         let c = CGContext(
           data: nil, width: mode == "small" ? 1200 : 3840, height: mode == "small" ? 800 : 2160,
@@ -78,9 +82,9 @@ func runChecks() {
       pump(0.06)
       autoreleasepool {
         let e = controller.editor!
-        for j in 1...(mode == "blur" ? 3 : 1) {
-          e.choose(mode == "blur" ? .blur : .arrow)
-          if mode == "blur" { e.apply { $0.strength = j } }
+        for j in 1...(blur ? 3 : 1) {
+          e.choose(blur ? .blur : .arrow)
+          if blur { e.apply { $0.strength = j } }
           e.down(CGPoint(x: 100, y: 300 * j), double: false)
           e.drag(CGPoint(x: 700, y: 300 * j + 200), shift: false)
           e.endDrag()
@@ -98,7 +102,7 @@ func runChecks() {
         precondition(controller.editor == nil && board.data(forType: .png) != nil)
       }
       pump(0.08)
-      if i == 1 || i == 101 {
+      if i == 1 || i == count || (mixed && (i == 4 || i == 8 || i % 12 == 0)) {
         pump(2)
         report("closed-\(i)")
       }

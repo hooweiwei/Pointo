@@ -4,19 +4,22 @@ import ScreenCaptureKit
 // Keep Pointo overlays out of captures, but allow the visible settings window.
 enum CaptureWindows {
   static var settingsID: CGWindowID? {
+    if let id = WindowBridge.shared.state?.settings { return CGWindowID(exactly: id) }
     guard let window = controller.prefsWindow, window.isVisible else { return nil }
     return CGWindowID(exactly: window.windowNumber)
   }
 
   static func includes(_ id: CGWindowID, owner: pid_t?) -> Bool {
-    owner != getpid() || id == settingsID
+    (owner != getpid() && (owner == nil || owner != WindowBridge.shared.pid)) || id == settingsID
   }
 
   static func filter(_ display: SCDisplay, content: SCShareableContent, scrolling: Bool = false)
     throws -> SCContentFilter
   {
     // A single capture may have no Pointo windows. Scrolling always has its control panel.
-    let own = content.applications.filter { $0.processID == getpid() }
+    let own = content.applications.filter {
+      $0.processID == getpid() || $0.processID == WindowBridge.shared.pid
+    }
     if scrolling && own.isEmpty {
       throw Failure("无法排除 Pointo 窗口，请重新框选。")
     }

@@ -258,7 +258,10 @@ final class ScrollSession: ObservableObject {
     stop("已停止采集，点完成进入标注")
     controls.orderOut(nil)
     if name == nil { name = generateName?() }
-    if controller.open(image, name: name) { cancel() } else { controls.orderFrontRegardless() }
+    controller.open(image, name: name) { [weak self] accepted in
+      guard let self, controller.scrolling === self else { return }
+      if accepted { self.cancel() } else { self.controls.orderFrontRegardless() }
+    }
   }
   func cancel() {
     automatic = false

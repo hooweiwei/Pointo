@@ -40,9 +40,9 @@ struct PublishedRelease: Decodable {
     #endif
   }
 
-  func installer(for arch: String) -> Asset? {
+  func installer(for arch: String, zip: Bool = false) -> Asset? {
     guard let version, ["arm64", "x86_64"].contains(arch) else { return nil }
-    let name = "Pointo-\(version)-macOS-\(arch).dmg"
+    let name = "Pointo-\(version)-macOS-\(arch)." + (zip ? "zip" : "dmg")
     let expected = "https://github.com/hooweiwei/Pointo/releases/download/\(tag_name)/\(name)"
     return assets?.first {
       $0.name == name && $0.browser_download_url == expected && $0.size > 0
@@ -50,8 +50,10 @@ struct PublishedRelease: Decodable {
     }
   }
 
-  func download(to folder: URL, arch: String = architecture) async throws -> URL {
-    guard let asset = installer(for: arch), let url = URL(string: asset.browser_download_url) else {
+  func download(arch: String = architecture) async throws -> StagedUpdate {
+    guard let version, let asset = installer(for: arch, zip: true),
+      let url = URL(string: asset.browser_download_url)
+    else {
       throw Failure("未找到可校验的安装包，请查看发布页。")
     }
     let request = URLRequest(
@@ -62,14 +64,9 @@ struct PublishedRelease: Decodable {
     else { throw Failure("下载失败，请稍后重试。") }
     try asset.verify(file)
     try Task.checkCancellation()
-    let fm = FileManager.default
-    var destination = folder.appendingPathComponent(asset.name)
-    if fm.fileExists(atPath: destination.path) {
-      destination = destination.deletingPathExtension().appendingPathExtension(UUID().uuidString)
-        .appendingPathExtension("dmg")
-    }
-    try fm.moveItem(at: file, to: destination)
-    return destination
+    let update = try StagedUpdate(version: version, asset: asset)
+    try FileManager.default.moveItem(at: file, to: update.archive)
+    return update
   }
 }
 
@@ -94,9 +91,21 @@ final class UpdateChecker: ObservableObject {
   }
   @Published var automatic = defaults.bool(forKey: "autoUpdates") {
     didSet {
+      if WindowBridge.child { return }
       defaults.set(automatic, forKey: "autoUpdates")
       schedule()
     }
+  }
+  @Published private var remoteStaged = false
+  var ready: Bool { staged != nil || remoteStaged }
+  func receive(_ snapshot: HostState) {
+    checking = snapshot.checking
+    downloading = snapshot.downloading
+    installing = snapshot.installing
+    available = snapshot.available
+    message = snapshot.message
+    remoteStaged = snapshot.staged
+    automatic = snapshot.automatic
   }
   private var timer: Timer?
   static func remaining(since last: Date?, now: Date) -> TimeInterval {
@@ -119,13 +128,33 @@ final class UpdateChecker: ObservableObject {
   }
 
   @Published private(set) var downloading = false
+  @Published private(set) var staged: StagedUpdate?
+  @Published private(set) var installing = false
+  private(set) var restartPending = false
   private var downloadTask: Task<Void, Never>?
   private var release: PublishedRelease?
 
-  func cancelDownload() { downloadTask?.cancel() }
+  func cancelDownload() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.cancelDownload)
+      return
+    }
+    downloadTask?.cancel()
+  }
 
   func download() {
-    guard !checking, !downloading, let version = available else { return }
+    if WindowBridge.child {
+      WindowBridge.shared.post(.download)
+      return
+    }
+
+    guard !checking, !downloading, !installing, staged == nil, let version = available else {
+      return
+    }
+    guard StagedUpdate.supported(Bundle.main.bundleURL) else {
+      message = "请将 Pointo.app 放入「应用程序」后重新打开，或从发布页手动安装。"
+      return
+    }
     downloading = true
     message = "正在下载 Pointo \(version)…"
     downloadTask = Task { @MainActor in
@@ -144,23 +173,112 @@ final class UpdateChecker: ObservableObject {
         guard candidate.version == version else {
           throw Failure("发布版本已变化，请重新检查更新。")
         }
-        let folder = try FileManager.default.url(
-          for: .downloadsDirectory, in: .userDomainMask,
-          appropriateFor: nil, create: true)
-        let file = try await candidate.download(to: folder)
-        guard !Task.isCancelled else {
-          message = "安装包已保存到「下载」。"
-          return
-        }
-        if NSWorkspace.shared.open(file) {
-          message = "校验通过。请退出 Pointo，再将新版拖入「应用程序」替换。"
-        } else {
-          NSWorkspace.shared.activateFileViewerSelecting([file])
-          message = "校验通过，请从「下载」打开安装包。"
-        }
+        let update = try await candidate.download()
+        try Task.checkCancellation()
+        staged = update
+        message = "Pointo \(version) 已下载并校验。"
       } catch {
         message = Task.isCancelled ? "已取消下载" : (error as? Failure)?.message ?? "下载失败，请重试或查看发布页。"
       }
+    }
+  }
+
+  func discardDownload() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.discard)
+      return
+    }
+
+    guard !installing else { return }
+    staged?.discard()
+    staged = nil
+    message = "已清理下载的更新。"
+  }
+
+  func restart() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.install)
+      return
+    }
+
+    guard !testing, let update = staged, !installing, !checking, !downloading else { return }
+    guard !controller.capturing, controller.selector == nil, controller.scrolling == nil,
+      controller.delayTimer == nil, !ScreenAccess.shared.resetting, Flows.shared.running == nil,
+      WindowBridge.shared.state?.busy != true
+    else {
+      message = "请完成当前操作后再重启。"
+      return
+    }
+    if !controller.pins.isEmpty || (WindowBridge.shared.state?.pins ?? 0) > 0,
+      pointoAlert("重启会关闭所有贴图", "标注中的图片会在退出前单独询问。", ["重启并更新", "稍后"]) != 0
+    {
+      return
+    }
+    installing = true
+    message = "正在准备更新…"
+    Task { @MainActor in
+      do {
+        try await Task.detached { try update.prepare() }.value
+        guard !controller.capturing, controller.selector == nil, controller.scrolling == nil,
+          controller.delayTimer == nil, !ScreenAccess.shared.resetting
+        else {
+          postponeRestart()
+          return
+        }
+        // terminateLater runs a nested event loop. Leave the main dispatch queue
+        // before requesting termination so Launch Services can deliver its reply.
+        restartPending = true
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+      } catch { installationFailed(error) }
+    }
+  }
+
+  func postponeRestart() {
+    restartPending = false
+    installing = false
+    message = "更新已保留，可稍后重启。"
+  }
+
+  func installationFailed(_ error: Error) {
+    restartPending = false
+    installing = false
+    if WindowBridge.shared.canRoute && !WindowBridge.shared.remote {
+      DispatchQueue.main.async { controller.settings(.general) }
+    }
+    staged = nil
+    message = (error as? Failure)?.message ?? "更新失败，请从发布页手动安装。"
+  }
+
+  func launchUpdate() -> NSApplication.TerminateReply {
+    let target = Bundle.main.bundleURL
+    do {
+      guard let update = staged, StagedUpdate.supported(target),
+        StagedUpdate.matches(target, version: appVersion),
+        update.version.compare(appVersion, options: .numeric) == .orderedDescending
+      else { throw Failure("应用位置或版本已变化，请重新打开 Pointo。") }
+      try update.exchange(with: target)
+      controller.prefs.setUpdatePaused(true)
+      let config = NSWorkspace.OpenConfiguration()
+      config.createsNewApplicationInstance = true
+      NSWorkspace.shared.openApplication(at: target, configuration: config) { running, error in
+        DispatchQueue.main.async {
+          do {
+            let launched =
+              error == nil && running != nil && running?.processIdentifier != getpid()
+              && running?.isTerminated == false
+            try update.finish(launched: launched, target: target)
+            NSApp.reply(toApplicationShouldTerminate: true)
+          } catch {
+            controller.prefs.setUpdatePaused(false)
+            self.installationFailed(error)
+            NSApp.reply(toApplicationShouldTerminate: false)
+          }
+        }
+      }
+      return .terminateLater
+    } catch {
+      installationFailed(error)
+      return .terminateCancel
     }
   }
 
@@ -171,15 +289,25 @@ final class UpdateChecker: ObservableObject {
     let request = URLRequest(
       url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
     let (data, response) = try await URLSession.shared.data(for: request)
-    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+    guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.host == "api.github.com",
+      response.url?.scheme == "https"
+    else {
       throw URLError(.badServerResponse)
     }
     return try JSONDecoder().decode(PublishedRelease.self, from: data)
   }
 
   func check(background: Bool = false) {
-    guard !checking, !downloading else {
-      if background { schedule() }
+    if WindowBridge.child {
+      WindowBridge.shared.post(.check)
+      return
+    }
+
+    guard !checking, !downloading, !installing, staged == nil else {
+      if background {
+        defaults.set(Date(), forKey: "updateAttempt")
+        schedule()
+      }
       return
     }
     checking = true
@@ -197,7 +325,8 @@ final class UpdateChecker: ObservableObject {
         defaults.set(available, forKey: "knownUpdate")
         message = available == nil ? "已是最新版本" : "发现新版本 \(version)"
         if background, automatic, available != nil, controller.selector == nil,
-          controller.scrolling == nil, controller.editor == nil, !controller.capturing,
+          controller.scrolling == nil, controller.editor == nil,
+          WindowBridge.shared.state?.editor != true, !controller.capturing,
           controller.delayTimer == nil, defaults.string(forKey: "updateNotified") != version
         {
           defaults.set(version, forKey: "updateNotified")

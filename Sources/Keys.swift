@@ -77,7 +77,7 @@ final class Preferences: ObservableObject {
   @Published var recognition = RecognitionMode.current {
     didSet {
       defaults.set(recognition.rawValue, forKey: "recognitionMode")
-      controller.editor?.ocr.invalidate()
+      controller.editor?.invalidateText()
     }
   }
   @Published var recording: String?
@@ -101,6 +101,25 @@ final class Preferences: ObservableObject {
   }
   private var refs: [String: EventHotKeyRef] = [:]
   private let signature: OSType = 0x504F_494E
+  func refreshHost() {
+    defaults.synchronize()
+    if allowRecovery != defaults.bool(forKey: "allowRecovery") { allowRecovery.toggle() }
+    let current = Naming.load(from: defaults)
+    if naming != current { naming = current }
+    if autoRepeat != defaults.bool(forKey: "autoRepeat") { autoRepeat.toggle() }
+    if repeatFolder != defaults.url(forKey: "repeatFolder") {
+      repeatFolder = defaults.url(forKey: "repeatFolder")
+    }
+    if snapWindows == defaults.bool(forKey: "disableWindowSnap") { snapWindows.toggle() }
+    if hidden != defaults.bool(forKey: "hidden") { hidden.toggle() }
+    if let saved = defaults.dictionary(forKey: "keys") as? [String: String] { keys = saved }
+  }
+  func commitRemote(_ name: String, _ key: String) {
+    keys[name] = key.isEmpty ? nil : key
+    defaults.set(keys, forKey: "keys")
+    recording = nil
+    warning = ""
+  }
   func install() {
     var spec = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -117,6 +136,10 @@ final class Preferences: ObservableObject {
         let index = Int(id.id) - 1
         DispatchQueue.main.async {
           let p = Preferences.shared
+          if WindowBridge.shared.state?.recording == true {
+            WindowBridge.shared.post(.conflict(commandLabel(globalCommands[index])))
+            return
+          }
           if p.recording != nil {
             p.warning = "此组合已用于「\(commandLabel(globalCommands[index]))」"
             return
@@ -126,6 +149,11 @@ final class Preferences: ObservableObject {
         return noErr
       }, 1, &spec, nil, nil)
     for n in globalCommands { if let k = keys[n], !register(n, k) { failures.insert(n) } }
+  }
+  func setUpdatePaused(_ paused: Bool) {
+    for n in globalCommands {
+      if !register(n, paused ? "" : keys[n] ?? "") { failures.insert(n) }
+    }
   }
   func register(_ n: String, _ key: String) -> Bool {
     guard let idx = globalCommands.firstIndex(of: n) else { return true }
@@ -156,6 +184,10 @@ final class Preferences: ObservableObject {
   }
   func set(_ name: String, _ k: String) {
     if k.isEmpty {
+      if WindowBridge.child && globalCommands.contains(name) {
+        WindowBridge.shared.post(.register(name, k))
+        return
+      }
       _ = register(name, k)
       keys.removeValue(forKey: name)
     } else {
@@ -178,6 +210,10 @@ final class Preferences: ObservableObject {
         return
       }
       if keys[name] != k || failures.contains(name) {
+        if WindowBridge.child && globalCommands.contains(name) {
+          WindowBridge.shared.post(.register(name, k))
+          return
+        }
         guard register(name, k) else {
           warning = "无法注册该组合，旧键位已保留"
           return

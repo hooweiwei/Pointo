@@ -2,6 +2,7 @@ import SwiftUI
 
 enum ToolbarImages {
   private static var cache: [String: NSImage] = [:]
+  static func releaseCache() { cache.removeAll() }
   static func load(_ name: String) -> NSImage {
     load(name, family: name == "arrow-up-right" ? "Kubai" : "Tabler")
   }

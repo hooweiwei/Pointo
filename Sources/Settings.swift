@@ -639,20 +639,35 @@ struct SettingsView: View {
           updates.check()
         } label: {
           Text(updates.checking ? "正在检查…" : "检查更新…")
-        }.disabled(updates.checking || updates.downloading)
+        }.disabled(updates.checking || updates.downloading || updates.ready)
       }
-      switchRow("自动检查更新", "每天向 GitHub 查询一次正式版，仅提醒，不自动下载。", $updates.automatic)
+      switchRow(
+        "自动检查更新", "每天向 GitHub 查询一次正式版，仅提醒，不自动下载。",
+        Binding(
+          get: { updates.automatic },
+          set: {
+            if WindowBridge.child {
+              WindowBridge.shared.post(.automatic($0))
+            } else {
+              updates.automatic = $0
+            }
+          }))
       if !updates.message.isEmpty {
         HStack {
           Text(updates.message).settingsNote().fixedSize(horizontal: false, vertical: true)
           Spacer()
           if updates.available != nil, let url = updates.releasePage {
-            if updates.downloading {
+            if updates.installing {
+              ProgressView().controlSize(.small)
+            } else if updates.ready {
+              Button("取消") { updates.discardDownload() }.help("删除已下载的更新")
+              Button("重启并更新") { updates.restart() }
+            } else if updates.downloading {
               ProgressView().controlSize(.small)
               Button("取消") { updates.cancelDownload() }
             } else {
               Link("发布页 ↗", destination: url)
-              Button("下载更新") { updates.download() }.help("校验后打开安装盘，需手动替换应用")
+              Button("下载更新") { updates.download() }.help("下载并校验，确认重启后安装")
             }
           }
         }

@@ -77,6 +77,32 @@ func runChecks() {
   base.setFillColor(NSColor.red.cgColor)
   base.fill(CGRect(x: 0, y: 400, width: 60, height: 120))
   let original = base.makeImage()!
+  do {
+    var pair = [Int32](repeating: -1, count: 2)
+    check(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "window socket pair")
+    var packet: WindowPacket?
+    let reader = WindowChannel(FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)) {
+      packet = $0
+    }
+    let writer = WindowChannel(FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)) { _ in }
+    let sheet = Sheet(marks: [Mark(tool: .arrow, style: Style(), a: .zero, b: CGPoint(x: 35, y: 40))])
+    let request = WindowRequest(name: "测试.png", sheet: sheet)
+    check(writer.send(try! WindowPacket(.open(request), image: original)), "transfer image descriptor")
+    pump()
+    guard case .open(let decoded) = packet?.message, let image = try? packet?.image() else {
+      fatalError("window request not received")
+    }
+    check(decoded.sheet == sheet && decoded.name == request.name && decoded.id == request.id,
+          "window sheet round trip")
+    check(decoded.pixels != nil && image.bitmapInfo == original.bitmapInfo, "native window pixels")
+    packet = nil
+    reader.close()
+    writer.close()
+    check(image.dataProvider?.data as Data? == original.dataProvider?.data as Data?,
+          "mapped pixels survive descriptor close")
+    check(!WindowState(editor: false, settings: nil, pins: 1, visible: false,
+                       passThrough: false, busy: false, recording: false).idle, "hidden pins keep UI alive")
+  }
   // Compare edge and corner coverage with the original full-frame paths.
   for (width, height) in [(320, 180), (80, 80), (72, 100)] {
     let glow = AnnotationGlow(image: original)
@@ -417,6 +443,9 @@ func runChecks() {
   controller.editor = e
   e.show()
   pump()
+  check(
+    e.loupe == nil && e.ocr == nil && e.renderer.context == nil,
+    "plain editor defers optional tools")
   func draw(_ t: Tool, _ x: CGFloat, _ y: CGFloat, _ a: CGFloat, _ b: CGFloat) {
     e.choose(t)
     e.down(CGPoint(x: x, y: y), double: false)
@@ -621,6 +650,9 @@ func runChecks() {
   check(e.pixels!.width <= 128 && e.pixels!.height <= 128, "bounded picker")
   check(e.renderer.blurBytes > 0 && e.renderer.blurBytes < 150 * 160 * 8, "local blur cache")
   let renderer = Renderer(original)
+  renderer.releaseCaches()
+  check(
+    renderer.context == nil && renderer.blurBytes == 0, "cleanup does not initialize Core Image")
   for i in 0..<12 {
     autoreleasepool {
       let mark = Mark(
@@ -629,6 +661,9 @@ func runChecks() {
       check(renderer.output([mark]) != nil && renderer.blurBytes <= 8 * 1024 * 1024, "blur budget")
     }
   }
+  check(renderer.context != nil, "blur creates context on demand")
+  renderer.releaseCaches()
+  check(renderer.context == nil && renderer.blurBytes == 0, "release blur context and patches")
   let mask = Mark(tool: .mosaic, style: Style(), a: .zero, b: CGPoint(x: 300, y: 200))
   _ = renderer.output([mask])
   let singleCost = renderer.blurBytes
@@ -641,9 +676,14 @@ func runChecks() {
   _ = renderer.output([Mark(tool: .arrow, style: Style(), a: .zero, b: CGPoint(x: 15, y: 15))])
   check(renderer.blurBytes == 0, "unused blur patches discarded")
   e.sample(CGPoint(x: 10, y: 20), lock: false)
-  let preview = e.loupe.contentView
+  let preview = e.loupe?.contentView
+  let sheetBeforePressure = e.sheet
+  controller.releaseDisposableCaches()
+  check(
+    e.pixels == nil && e.sheet == sheetBeforePressure,
+    "pressure preserves edits and drops picker pixels")
   e.sample(CGPoint(x: 800, y: 300), lock: false)
-  check(preview === e.loupe.contentView && e.loupe.isVisible, "picker reuses preview")
+  check(preview === e.loupe?.contentView && e.loupe?.isVisible == true, "picker reuses preview")
   e.choose(.number)
   pump()
   capture(e.hosting!, "number")
@@ -675,8 +715,9 @@ func runChecks() {
   check(
     found?.uppercased().contains("VISION") == true && masked != nil
       && masked?.uppercased().contains("VISION") == false, "Vision reads composite only")
-  let worker = e.ocr
-  worker.begin(e, translate: false)
+  check(e.ocr == nil, "OCR service deferred until requested")
+  e.action("识别文字")
+  let worker = e.ocr!
   pump()
   check(worker.panel != nil, "OCR panel opens")
   e.action("撤销")
@@ -880,10 +921,12 @@ func runChecks() {
     release.version?.compare("1.0.9", options: .numeric) == .orderedDescending, "GitHub release tag"
   )
   let checksum = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-  func updateFixture(_ arch: String, host: String = "github.com", digest: String = "")
+  func updateFixture(
+    _ arch: String, host: String = "github.com", digest: String = "", format: String = "dmg"
+  )
     -> PublishedRelease
   {
-    let name = "Pointo-1.4.3-macOS-\(arch).dmg"
+    let name = "Pointo-1.4.3-macOS-\(arch).\(format)"
     let url = "https://\(host)/hooweiwei/Pointo/releases/download/v1.4.3/\(name)"
     return PublishedRelease(
       tag_name: "v1.4.3",
@@ -908,6 +951,63 @@ func runChecks() {
   check((try? asset.verify(probe)) != nil, "accept matching update checksum")
   try! Data("abd".utf8).write(to: probe)
   check((try? asset.verify(probe)) == nil, "reject modified update with identical length")
+  func checkUpdateInstall() {
+    let fm = FileManager.default
+    let sandbox = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let target = sandbox.appendingPathComponent("Pointo.app")
+    defer { try? fm.removeItem(at: sandbox) }
+    for arch in ["arm64", "x86_64"] {
+      let zip = updateFixture(arch, digest: checksum, format: "zip")
+      check(
+        zip.installer(for: arch, zip: true) != nil && zip.installer(for: arch) == nil
+          && zip.installer(for: arch == "arm64" ? "x86_64" : "arm64", zip: true) == nil,
+        "verified ZIP matches requested architecture " + arch)
+      check(
+        updateFixture(arch, host: "example.com", digest: checksum, format: "zip").installer(
+          for: arch, zip: true) == nil,
+        "reject third-party ZIP " + arch)
+    }
+    check(
+      !StagedUpdate.supported(target)
+        && !StagedUpdate.supported(URL(fileURLWithPath: "/Volumes/Test/Pointo.app")),
+      "reject non-installed and mounted targets")
+    let zip = updateFixture("arm64", digest: checksum, format: "zip").installer(
+      for: "arm64", zip: true)!
+    let invalid = try! StagedUpdate(version: "1.4.3", asset: zip)
+    try! Data("abd".utf8).write(to: invalid.archive)
+    check(
+      (try? invalid.prepare()) == nil && !fm.fileExists(atPath: invalid.replacement.path),
+      "changed ZIP rejected before extraction")
+    invalid.discard()
+    check(!fm.fileExists(atPath: invalid.directory.path), "discard removes update workspace")
+    func fixture(_ app: URL, _ version: String) {
+      let dir = app.appendingPathComponent("Contents")
+      try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      let data = try! PropertyListSerialization.data(
+        fromPropertyList: [
+          "CFBundleIdentifier": "com.weiwei.pointo", "CFBundleShortVersionString": version,
+          "CFBundleExecutable": "Pointo", "CFBundlePackageType": "APPL",
+        ], format: .xml, options: 0)
+      try! data.write(to: dir.appendingPathComponent("Info.plist"))
+    }
+    fixture(target, "1.4.2")
+    check(!StagedUpdate.matches(target, version: "1.4.3"), "reject inconsistent update version")
+    for success in [false, true] {
+      let staged = try! StagedUpdate(version: "1.4.3", asset: zip)
+      fixture(staged.replacement, "1.4.3")
+      try! staged.exchange(with: target)
+      check(
+        StagedUpdate.matches(target, version: "1.4.3")
+          && StagedUpdate.matches(staged.replacement, version: "1.4.2"),
+        "atomic swap preserves previous app")
+      let result = (try? staged.finish(launched: success, target: target)) != nil
+      check(
+        result == success && StagedUpdate.matches(target, version: success ? "1.4.3" : "1.4.2")
+          && !fm.fileExists(atPath: staged.directory.path),
+        success ? "launch cleans old copy" : "failed launch restores old copy")
+    }
+  }
+  checkUpdateInstall()
   let testScreen = activeScreen()
   for size in [
     CGSize(width: 640, height: 600), CGSize(width: 1440, height: 900),
@@ -1393,6 +1493,10 @@ func runChecks() {
     pb.changeCount > second && pb.data(forType: .png) != nil && !e.window.isVisible
       && !e.paletteWindow.isVisible && !e.dimensions.isVisible && controller.editor == nil,
     "toolbar copy closes editor")
+  check(
+    e.loupe == nil && e.ocr == nil && e.pixels == nil && e.renderer.context == nil
+      && e.renderer.blurBytes == 0 && e.glow.contentView == nil && e.dimensions.contentView == nil,
+    "close releases panels and renderer caches even while editor is retained")
   controller.pin(composed, name)
   check(controller.pins.count == 1, "pin")
   controller.pins.first?.closePin()

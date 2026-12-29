@@ -54,10 +54,10 @@ func openSettings(_ section: String) {
   }
 }
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-  var editor: Editor?
+  var editor: Editor? { didSet { WindowBridge.shared.report() } }
   var status: NSStatusItem?
-  var prefsWindow: NSWindow?
-  var pins = [Pin]()
+  var prefsWindow: NSWindow? { didSet { WindowBridge.shared.report() } }
+  var pins = [Pin]() { didSet { WindowBridge.shared.report() } }
   var scrolling: ScrollSession?
   var selector: RegionSelector?
   var previous: NSRunningApplication?
@@ -66,32 +66,49 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   var delayPanel: NSPanel?
   var monitor: Any?
   let prefs = Preferences.shared
+  private var memoryPressure: DispatchSourceMemoryPressure?
+  func releaseDisposableCaches() {
+    ToolbarImages.releaseCache()
+    editor?.releaseRenderCaches()
+  }
   func applicationDidFinishLaunching(_ notification: Notification) {
+    let pressure = DispatchSource.makeMemoryPressureSource(
+      eventMask: [.warning, .critical], queue: .main)
+    pressure.setEventHandler { [weak self] in self?.releaseDisposableCaches() }
+    memoryPressure = pressure
+    pressure.activate()
     NSApp.setActivationPolicy(.accessory)
-    cleanCache()
-    UpdateChecker.shared.schedule()
-    if !defaults.bool(forKey: "migrated") {
-      if let old = defaults.persistentDomain(forName: "com.weiwei.macshotlite"),
-        old["hasShownGuide"] != nil
-      {
-        prefs.keys[globalCommands[0]] = "⇧⌘A"
-        defaults.set(prefs.keys, forKey: "keys")
+    #if WINDOW_SMOKE
+      windowSmoke()
+    #endif
+    if WindowBridge.child {
+      WindowBridge.shared.connectChild()
+    } else {
+      cleanCache()
+      UpdateChecker.shared.schedule()
+      if !defaults.bool(forKey: "migrated") {
+        if let old = defaults.persistentDomain(forName: "com.weiwei.macshotlite"),
+          old["hasShownGuide"] != nil
+        {
+          prefs.keys[globalCommands[0]] = "⇧⌘A"
+          defaults.set(prefs.keys, forKey: "keys")
+        }
+        defaults.set(true, forKey: "migrated")
       }
-      defaults.set(true, forKey: "migrated")
+      let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+      status = item
+      let logo =
+        Bundle.main.url(forResource: "PointoV2Template", withExtension: "svg")
+        .flatMap { NSImage(contentsOf: $0) }
+        ?? NSImage(systemSymbolName: "scope", accessibilityDescription: "Pointo")
+      logo?.isTemplate = true
+      item.button?.image = logo
+      item.button?.toolTip = "Pointo"
+      item.isVisible = !prefs.hidden
+      let menu = NSMenu()
+      menu.delegate = self
+      item.menu = menu
     }
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    status = item
-    let logo =
-      Bundle.main.url(forResource: "PointoV2Template", withExtension: "svg")
-      .flatMap { NSImage(contentsOf: $0) }
-      ?? NSImage(systemSymbolName: "scope", accessibilityDescription: "Pointo")
-    logo?.isTemplate = true
-    item.button?.image = logo
-    item.button?.toolTip = "Pointo"
-    item.isVisible = !prefs.hidden
-    let menu = NSMenu()
-    menu.delegate = self
-    item.menu = menu
     let main = NSMenu()
     let edit = NSMenu(title: "编辑")
     let application = NSMenu(title: "Pointo")
@@ -106,7 +123,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     ] { edit.addItem(withTitle: n, action: Selector(a), keyEquivalent: k) }
     NSApp.mainMenu = main
     installWindowMenu(in: main)
-    prefs.install()
+    if !WindowBridge.child { prefs.install() }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       guard let self else { return e }
       if let key = self.prefs.recording, self.prefsWindow?.isKeyWindow == true {
@@ -158,6 +175,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   func windowDidResignKey(_ notification: Notification) { prefs.recording = nil }
   private var restartRequested = false
   func restartForPermission() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.restart)
+      return
+    }
     guard !testing, !capturing, selector == nil, scrolling == nil, delayTimer == nil else {
       notice("请先完成或取消截图")
       return
@@ -165,9 +186,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     guard pointoAlert("重启 Pointo？", "重启会关闭所有贴图。未保存的标注会在退出前询问。", ["重启", "取消"]) == 0 else { return }
     restartRequested = true
     NSApp.terminate(nil)
+  }
+  func cancelRemoteQuit() {
     restartRequested = false
+    if UpdateChecker.shared.restartPending { UpdateChecker.shared.postponeRestart() }
   }
   func applicationWillTerminate(_ notification: Notification) {
+    UpdateChecker.shared.staged?.discard()
     guard restartRequested else { return }
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -175,11 +200,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     do { try task.run() } catch { pointoAlert("请手动重新打开 Pointo") }
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.requestQuit)
+      return .terminateCancel
+    }
+    let updates = UpdateChecker.shared
+    if updates.installing && !updates.restartPending { return .terminateCancel }
     if Flows.shared.running != nil {
+      cancelRemoteQuit()
       pointoAlert("快捷指令正在运行", "请等待运行结束后退出。")
       return .terminateCancel
     }
-    return editor?.confirm() == false ? .terminateCancel : .terminateNow
+    if editor?.confirm() == false {
+      cancelRemoteQuit()
+      return .terminateCancel
+    }
+    if WindowBridge.shared.remote {
+      WindowBridge.shared.askToQuit()
+      return .terminateCancel
+    }
+    return updates.restartPending ? updates.launchUpdate() : .terminateNow
   }
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.minimumWidth = 220
@@ -198,7 +238,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       guard let action = globalActions.first(where: { $0.tag == tag }) else { return }
       let title =
         tag == 4
-        ? (pins.contains { $0.panel.isVisible } ? "隐藏全部贴图" : "显示全部贴图") : commandLabel(action.title)
+        ? (WindowBridge.shared.state?.visible == true || pins.contains { $0.panel.isVisible }
+          ? "隐藏全部贴图" : "显示全部贴图") : commandLabel(action.title)
       let conflict = prefs.failures.contains(action.title)
       add(
         title + (conflict ? "（热键冲突）" : ""), action.icon, tag,
@@ -239,7 +280,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     if prefs.allowRecovery && RecentEdit.shared.current != nil {
       add("重新编辑上次截图", "clock.arrow.circlepath", 13)
     }
-    if editor != nil { add("返回标注", "pencil", 5) }
+    if editor != nil || WindowBridge.shared.state?.editor == true { add("返回标注", "pencil", 5) }
     menu.addItem(.separator())
     add("快捷键", "keyboard", 6)
     add("管理快捷指令", "square.2.layers.3d", 7)
@@ -249,8 +290,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     add("设置", "gearshape", 8, "⌘,")
     add("关于Pointo", "info.circle", 9)
     menu.addItem(.separator())
-    if !pins.isEmpty { command(4) }
-    if pins.contains(where: { $0.panel.ignoresMouseEvents }) {
+    if !pins.isEmpty || (WindowBridge.shared.state?.pins ?? 0) > 0 { command(4) }
+    if WindowBridge.shared.state?.passThrough == true
+      || pins.contains(where: { $0.panel.ignoresMouseEvents })
+    {
       add("关闭全部贴图的鼠标穿透", "cursorarrow", 14)
     }
     add("退出Pointo", "power", 10, "⌘Q")
@@ -258,12 +301,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   @objc func menuAction(_ i: NSMenuItem) { invoke(i.tag) }
   func rememberApp() {
     if let app = NSWorkspace.shared.frontmostApplication,
+      app.processIdentifier != WindowBridge.shared.pid,
       app.processIdentifier != ProcessInfo.processInfo.processIdentifier
     {
       previous = app
     }
   }
   func restore() {
+    if WindowBridge.child {
+      if prefsWindow == nil { WindowBridge.shared.post(.restore) }
+      return
+    }
     if prefsWindow?.isVisible != true, let target = previous, !target.isTerminated {
       target.activate(options: [])
     }
@@ -290,6 +338,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
     guard delayTimer == nil else { return }
     rememberApp()
+    if [1, 2, 3].contains(i) || (WindowBridge.shared.remote && [4, 5, 14].contains(i)),
+      WindowBridge.shared.invoke(i)
+    {
+      return
+    }
     switch i {
     case 23, 25, 30: capture(delay: i - 20)
     case 43, 45, 50: capture(fullScreen: true, delay: i - 40)
@@ -341,10 +394,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   func pin(_ image: CGImage, _ name: String) { pins.append(Pin(image, name)) }
   @discardableResult func open(
     _ image: CGImage, source: URL? = nil, anchor: CGRect? = nil, name: String? = nil,
-    area: RepeatArea? = nil, restoring: Sheet? = nil
+    area: RepeatArea? = nil, restoring: Sheet? = nil, completion: ((Bool) -> Void)? = nil
   ) -> Bool {
+    if WindowBridge.shared.open(
+      WindowRequest(source: source, anchor: anchor, name: name, area: area, sheet: restoring),
+      image: image, completion: completion)
+    {
+      return true
+    }
     if let old = editor {
-      guard old.confirm() else { return false }
+      guard old.confirm() else {
+        completion?(false)
+        return false
+      }
       old.close(restoreFocus: false)
     }
     let current = Editor(image, source: source, anchor: anchor, name: name)
@@ -356,6 +418,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
     editor = current
     current.show()
+    completion?(true)
     return true
   }
   // AppKit supplies the native Move & Resize commands and their keyboard equivalents.
@@ -366,6 +429,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     NSApp.windowsMenu = menu
   }
   func settings(_ page: Page) {
+    if WindowBridge.shared.settings(page) { return }
     prefs.recording = nil
     prefs.warning = ""
     let w =

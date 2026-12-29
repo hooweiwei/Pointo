@@ -282,7 +282,7 @@ final class Canvas: NSView {
   override func mouseMoved(with e: NSEvent) {
     if owner?.tool == .picker { owner?.sample(point(e), lock: false) }
   }
-  override func mouseExited(with e: NSEvent) { owner?.loupe.orderOut(nil) }
+  override func mouseExited(with e: NSEvent) { owner?.loupe?.orderOut(nil) }
   var hand = false
   private var windowGrip: CGPoint?
   private var panStart: CGPoint?
@@ -367,9 +367,17 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   let dimensions = NSPanel(
     contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
     defer: false)
-  let loupe = NSPanel(
-    contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
-    defer: false)
+  private(set) var loupe: NSPanel?
+  private func colorPreviewPanel() -> NSPanel {
+    if let loupe { return loupe }
+    let panel = NSPanel(
+      contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
+      backing: .buffered, defer: false)
+    configurePanel(panel)
+    panel.ignoresMouseEvents = true
+    loupe = panel
+    return panel
+  }
   let source: URL?, name: String
   let fitScale: CGFloat
   private(set) var zoom: CGFloat = 1
@@ -388,7 +396,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     canvas.needsDisplay = true
     outline.needsDisplay = true
     window.invalidateCursorRects(for: outline)
-    loupe.orderOut(nil)
+    loupe?.orderOut(nil)
   }
   func setZoom(_ value: CGFloat, at point: CGPoint? = nil) {
     guard before == nil, !outline.cropping, typing == nil else { return }
@@ -444,7 +452,11 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   private var sampleRect = CGRect.zero
   var styles: [String: Style] = [:], ink = palette[0]
   var privacyTask: Task<Void, Never>?
-  var ocr = TextService()
+  private(set) var ocr: TextService?
+  func invalidateText() {
+    ocr?.invalidate()
+    ocr = nil
+  }
   var refreshQueued = false
   var hosting: NSHostingView<Bar>?
   var screenRect: CGRect { window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame }
@@ -467,6 +479,16 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     st.color = ink
     return st
   }
+  private func configurePanel(_ p: NSPanel) {
+    p.isOpaque = false
+    p.backgroundColor = .clear
+    p.hasShadow = true
+    p.hidesOnDeactivate = false
+    p.isReleasedWhenClosed = false
+    p.level = .floating
+    p.appearance = NSAppearance(named: .darkAqua)
+  }
+
   init(_ cg: CGImage, source: URL? = nil, anchor: CGRect? = nil, name: String? = nil) {
     renderer = Renderer(cg)
     self.source = source
@@ -516,22 +538,13 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     outline.frame = container.bounds
     outline.owner = self
     container.addSubview(outline)
-    for p in [paletteWindow, loupe, dimensions, glow] {
-      p.isOpaque = false
-      p.backgroundColor = .clear
-      p.hasShadow = true
-      p.hidesOnDeactivate = false
-      p.isReleasedWhenClosed = false
-      p.level = .floating
-      p.appearance = NSAppearance(named: .darkAqua)
-    }
+    for p in [paletteWindow, dimensions, glow] { configurePanel(p) }
     glow.hasShadow = false
     glow.ignoresMouseEvents = true
     glow.contentView = AnnotationGlow(image: cg)
     paletteWindow.hasShadow = false
     dimensions.contentView = ExportBadge(owner: self)
     updateDimensions()
-    loupe.ignoresMouseEvents = true
     paletteWindow.becomesKeyOnlyIfNeeded = true
     hosting = NSHostingView(rootView: Bar(editor: self))
     paletteWindow.contentView = hosting
@@ -630,7 +643,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func changed() {
     pixels = nil
     sampled = nil
-    ocr.invalidate()
+    invalidateText()
     refresh()
   }
   func mutate(_ f: (inout Sheet) -> Void) {
@@ -685,7 +698,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     tool = next
     if next == .number && linkedNumbers { linkedNumbers = false }
     sampled = nil
-    loupe.orderOut(nil)
+    loupe?.orderOut(nil)
     pixels = nil
     if next.isPen { pen = next }
     if next.isMask { mask = next }
@@ -710,16 +723,17 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     guard let bitmap = pixels,
       let rgb = sampleRGB(bitmap, x: x - Int(sampleRect.minX), y: y - Int(sampleRect.minY))
     else {
-      loupe.orderOut(nil)
+      loupe?.orderOut(nil)
       if lock { notice("该像素透明") }
       return
     }
     if lock {
       sampled = rgb
-      loupe.orderOut(nil)
+      loupe?.orderOut(nil)
       refreshToolbar()
       return
     }
+    let loupe = colorPreviewPanel()
     let view: NSHostingView<ColorPreview>
     if let current = loupe.contentView as? NSHostingView<ColorPreview> {
       view = current
@@ -849,7 +863,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       history.sheet.marks[i].b = q
     }
     // Dragging changes geometry without changing the toolbar layout.
-    if !ocr.original.isEmpty || ocr.panel != nil { ocr.invalidate() }
+    invalidateText()
     if let dirty { canvas.setNeedsDisplay(dirty) } else { canvas.needsDisplay = true }
   }
   func endDrag() {
@@ -996,7 +1010,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         RecentEdit.shared.remember(self, existing: draft)
         close()
       }
-    case "识别文字", "翻译": ocr.begin(self, translate: n == "翻译")
+    case "识别文字", "翻译":
+      if ocr == nil { ocr = TextService() }
+      ocr?.begin(self, translate: n == "翻译")
     case "快捷指令": controller.workflowMenu(self)
     default: if let t = Tool(rawValue: n) { choose(t) }
     }
@@ -1135,6 +1151,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     if confirm() { close() }
     return false
   }
+  func releaseRenderCaches() {
+    pixels = nil
+    renderer.releaseCaches()
+  }
   func close(restoreFocus: Bool = true) {
     if NSColorPanel.sharedColorPanelExists {
       NSColorPanel.shared.setTarget(nil)
@@ -1142,8 +1162,11 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
     privacyTask?.cancel()
     privacyTask = nil
-    ocr.invalidate()
-    loupe.orderOut(nil)
+    invalidateText()
+    loupe?.orderOut(nil)
+    loupe?.contentView = nil
+    loupe = nil
+    releaseRenderCaches()
     paletteWindow.orderOut(nil)
     window.removeChildWindow(glow)
     glow.orderOut(nil)
@@ -1154,6 +1177,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     hosting = nil
     window.orderOut(nil)
     window.delegate = nil
+    glow.contentView = nil
+    dimensions.contentView = nil
+    window.contentView = nil
     controller.editor = nil
     if restoreFocus { controller.restore() }
   }

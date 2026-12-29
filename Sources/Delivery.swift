@@ -83,7 +83,7 @@ func stage(_ data: Data, _ name: String, folder: String) throws -> URL {
 }
 func cleanCache() {
   let fm = FileManager.default
-  for (sub, age) in [("Clipboard", 86400.0), ("Runs", 86400.0)] {
+  for (sub, age) in [("Clipboard", 86400.0), ("Runs", 86400.0), ("Updates", 86400.0)] {
     guard
       let items = try? fm.contentsOfDirectory(
         at: cacheBase.appendingPathComponent(sub), includingPropertiesForKeys: [.creationDateKey])
@@ -235,6 +235,7 @@ final class Pin: NSImageView {
         return
       }
       panel.ignoresMouseEvents = true
+      WindowBridge.shared.report()
       notice("从 Pointo 菜单关闭鼠标穿透")
     case 5: resize(CGFloat(cg.width) / (panel.backingScaleFactor * base.width))
     default: closePin()

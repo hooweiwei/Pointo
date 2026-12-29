@@ -69,7 +69,7 @@ extension Editor {
       return
     }
     guard let image = output() else { return }
-    ocr.invalidate()
+    invalidateText()
     let snapshot = sheet
     let mode = RecognitionMode.current
     privacyTask = Task { @MainActor [weak self] in

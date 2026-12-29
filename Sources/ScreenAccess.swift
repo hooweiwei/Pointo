@@ -56,7 +56,17 @@ final class ScreenAccess: ObservableObject {
     }.value
   }
 
+  func receive(_ snapshot: HostState) {
+    allowed = snapshot.allowed
+    resetting = snapshot.resetting
+    needsRestart = snapshot.needsRestart
+  }
   func refresh() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.refresh)
+      return
+    }
+
     guard !resetting, !requesting else { return }
     let reported = preflight()
     if !reported { deniedByCapture = false }
@@ -66,6 +76,11 @@ final class ScreenAccess: ObservableObject {
   }
 
   func openPermissions() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.permissions)
+      return
+    }
+
     if !allowed {
       needsRestart = true
       if !testing { controller.settings(.general) }
@@ -124,6 +139,11 @@ final class ScreenAccess: ObservableObject {
   }
 
   func confirmRepair() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.repair)
+      return
+    }
+
     guard !resetting, !requesting else { return }
     guard
       alert(
