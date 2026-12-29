@@ -43,6 +43,17 @@ func notice(_ text: String) {
   w.orderFrontRegardless()
   DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { w.orderOut(nil) }
 }
+private extension NSMenuItem {
+  func setStatusSymbol(_ name: String) {
+    image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    // SDK 26 lacks NSMenuItem.ImageVisibility. Use the public macOS 27 setter
+    // dynamically for .visible (1), keeping the system default on older macOS.
+    if #available(macOS 27.0, *), responds(to: NSSelectorFromString("setPreferredImageVisibility:")) {
+      setValue(1, forKey: "preferredImageVisibility")
+    }
+  }
+}
+
 func openSettings(_ section: String) {
   let path =
     section == "language"
@@ -228,7 +239,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       let i = menu.addItem(withTitle: title, action: #selector(menuAction(_:)), keyEquivalent: "")
       i.target = self
       i.tag = id
-      i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      i.setStatusSymbol(symbol)
       if !key.isEmpty {
         i.keyEquivalent = String(key.suffix(1)).lowercased()
         i.keyEquivalentModifierMask = modifiers(key)
@@ -258,7 +269,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       add("取消延迟截图", "xmark.circle", 15)
     } else {
       let parent = menu.addItem(withTitle: "延迟截图", action: nil, keyEquivalent: "")
-      parent.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
+      parent.setStatusSymbol("timer")
       let sub = NSMenu()
       parent.submenu = sub
       for base in [20, 40] {

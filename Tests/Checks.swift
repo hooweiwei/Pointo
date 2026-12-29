@@ -905,6 +905,20 @@ func runChecks() {
   let menu = NSMenu()
   controller.menuNeedsUpdate(menu)
   check(menu.items.first?.title == "自定义截图" && menu.size.width >= 220, "status menu")
+  let statusCommands = menu.items.filter { !$0.isSeparatorItem }
+  check(statusCommands.allSatisfy { $0.image?.isValid == true }, "status menu symbols")
+  if #available(macOS 27.0, *) {
+    check(
+      statusCommands.allSatisfy { ($0.value(forKey: "preferredImageVisibility") as? Int) == 1 },
+      "status symbols explicitly visible including delay submenu")
+    // Use an unconstrained menu so the icon column affects layout.
+    let probe = NSMenu()
+    let item = statusCommands[0].copy() as! NSMenuItem
+    probe.addItem(item)
+    let withIcon = probe.size.width
+    item.image = nil
+    check(withIcon > probe.size.width, "AppKit reserves space for the status symbol")
+  }
   check(
     menu.items.split(whereSeparator: { $0.isSeparatorItem }).map { $0.map(\.tag) } == [
       [0, 11, 16, 12, 0], [1, 2, 3, 5], [6, 7, 8, 9], [10],
