@@ -162,7 +162,7 @@ final class DesktopPicker {
       guard let display = content.displays.first(where: { $0.displayID == id }) else {
         throw Failure("找不到显示器")
       }
-      filters[id] = try CaptureWindows.filter(display, content: content)
+      filters[id] = CaptureWindows.filter(display, content: content)
     }
     let rect = Self.tile(point, in: screen.frame)
     let scale = screen.backingScaleFactor

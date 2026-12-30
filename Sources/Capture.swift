@@ -13,19 +13,89 @@ enum CaptureWindows {
     (owner != getpid() && (owner == nil || owner != WindowBridge.shared.pid)) || id == settingsID
   }
 
-  static func filter(_ display: SCDisplay, content: SCShareableContent, scrolling: Bool = false)
-    throws -> SCContentFilter
+  // The menu process and the editor have separate PIDs. A newly shown panel can be
+  // listed by WindowServer before its owner appears in SCShareableContent.applications.
+  static func overlayIDs() -> Set<CGWindowID> {
+    let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+      as? [[String: Any]] ?? []
+    return Set(windows.compactMap { entry in
+      guard let id = entry[kCGWindowNumber as String] as? CGWindowID,
+        let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+        !includes(id, owner: pid) else { return nil }
+      return id
+    })
+  }
+
+  static func excludedIDs(known: Set<CGWindowID>, owners: [CGWindowID: pid_t],
+    processes: Set<pid_t>, settings: CGWindowID?) -> Set<CGWindowID> {
+    var result = known
+    for (id, pid) in owners where processes.contains(pid) { result.insert(id) }
+    if let settings { result.remove(settings) }
+    return result
+  }
+
+  enum Exclusion { case applications, windows, otherApps }
+
+  static func strategy(processes: Set<pid_t>, listed: Set<pid_t>, host: pid_t,
+    panels: Set<CGWindowID>, registered: Set<CGWindowID>) -> Exclusion {
+    if processes.isSubset(of: listed) { return .applications }
+    if panels.isSubset(of: registered) { return .windows }
+    // A hidden editor need not have an entry, but the process creating the
+    // scrolling UI must be excluded even when WindowServer reports it late.
+    return listed.contains(host) ? .applications : .otherApps
+  }
+
+  static func filter(_ display: SCDisplay, content: SCShareableContent,
+    overlays: Set<CGWindowID> = []) -> SCContentFilter
   {
-    // A single capture may have no Pointo windows. Scrolling always has its control panel.
-    let own = content.applications.filter {
-      $0.processID == getpid() || $0.processID == WindowBridge.shared.pid
-    }
-    if scrolling && own.isEmpty {
-      throw Failure("无法排除 Pointo 窗口，请重新框选。")
+    let processes = Set([getpid(), WindowBridge.shared.pid].compactMap { $0 })
+    var own = content.applications.filter { processes.contains($0.processID) }
+    for window in content.windows {
+      if let owner = window.owningApplication, processes.contains(owner.processID),
+        !own.contains(where: { $0.processID == owner.processID }) { own.append(owner) }
     }
     let id = settingsID
-    let settings = content.windows.filter { $0.windowID == id }
-    return SCContentFilter(display: display, excludingApplications: own, exceptingWindows: settings)
+    let mode = strategy(processes: processes, listed: Set(own.map(\.processID)), host: getpid(),
+      panels: overlays, registered: Set(content.windows.map(\.windowID)))
+    switch mode {
+    case .otherApps:
+      // The last resort for scrolling only. Never start an unfiltered capture.
+      let others = content.applications.filter { !processes.contains($0.processID) }
+      return SCContentFilter(display: display, including: others,
+        exceptingWindows: content.windows.filter { $0.windowID == id })
+    case .applications:
+      return SCContentFilter(display: display, excludingApplications: own,
+        exceptingWindows: content.windows.filter { $0.windowID == id })
+    case .windows: break
+    }
+    // A hidden editor or a menu-only process may have no application entry at all.
+    var owners = [CGWindowID: pid_t]()
+    for window in content.windows { owners[window.windowID] = window.owningApplication?.processID }
+    let ids = excludedIDs(known: overlays.union(overlayIDs()), owners: owners,
+      processes: processes, settings: id)
+    return SCContentFilter(display: display,
+      excludingWindows: content.windows.filter { ids.contains($0.windowID) })
+  }
+
+  @MainActor static func scrollingFilter(displayID: CGDirectDisplayID, panels: [NSPanel])
+    async throws -> (SCContentFilter, SCShareableContent)
+  {
+    let ids = Set(panels.compactMap { CGWindowID(exactly: $0.windowNumber) })
+    // Wait only at startup, never on each frame. Include offscreen windows on retry.
+    for attempt in 0...3 {
+      if attempt > 0 { try await Task.sleep(nanoseconds: 40_000_000) }
+      let content = try await SCShareableContent.excludingDesktopWindows(
+        false, onScreenWindowsOnly: attempt == 0)
+      try Task.checkCancellation()
+      guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+        throw Failure("找不到当前显示器")
+      }
+      let registered = Set(content.windows.map(\.windowID))
+      let hasHost = content.applications.contains { $0.processID == getpid() }
+      if attempt < 3 && !hasHost && !ids.isSubset(of: registered) { continue }
+      return (filter(display, content: content, overlays: ids), content)
+    }
+    throw CancellationError()
   }
 }
 
@@ -349,7 +419,7 @@ extension AppController {
           guard let display = content.displays.first(where: { $0.displayID == id }) else {
             throw Failure("找不到当前显示器")
           }
-          filter = try CaptureWindows.filter(display, content: content)
+          filter = CaptureWindows.filter(display, content: content)
           region = rect
           cfg.sourceRect = rect
           scale = screen.backingScaleFactor

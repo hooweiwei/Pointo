@@ -92,15 +92,21 @@ extension Editor {
     if !scroll && area.rect.size == area.size && cropRect == renderer.bounds { return }
     if dirty && pointoAlert("重新截图？", "成功后将替换当前图片和标注。取消或失败会保留原图。", ["重新截图", "取消"]) != 0 { return }
     let id = UUID()
-    recaptureID = id
-    releaseRenderCaches()
-    loupe?.orderOut(nil)
-    window.orderOut(nil)
+    suspendCapture(id)
     if WindowBridge.child {
       if !WindowBridge.shared.post(.recapture(id, target, scroll)) { resumeCapture(id) }
     } else {
       controller.recapture(id, area: target, scroll: scroll)
     }
+  }
+
+  func suspendCapture(_ id: UUID) {
+    recaptureID = id
+    releaseRenderCaches()
+    loupe?.orderOut(nil)
+    for panel in [switches, dimensions, paletteWindow, glow] { panel.orderOut(nil) }
+    window.orderOut(nil)
+    CATransaction.flush()
   }
 
   func resumeCapture(_ id: UUID) {
@@ -109,6 +115,9 @@ extension Editor {
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(canvas)
+    glow.order(.below, relativeTo: window.windowNumber)
+    dimensions.orderFront(nil)
+    paletteWindow.orderFront(nil)
     layout()
   }
 }

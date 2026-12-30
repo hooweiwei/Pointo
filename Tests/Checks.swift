@@ -615,12 +615,29 @@ func runChecks() {
     && !sample.dimensions.frame.intersects(sample.switches.frame), "left dimensions and right capture actions")
   if let bar = sample.switches.contentView { capture(bar, "capture-actions") }
   let token = UUID()
-  sample.recaptureID = token
-  sample.window.orderOut(nil)
+  func strategy(_ listed: Set<pid_t>, _ registered: Set<CGWindowID>) -> CaptureWindows.Exclusion {
+    CaptureWindows.strategy(processes: [123, 456], listed: listed, host: 123,
+      panels: [10, 11, 12], registered: registered)
+  }
+  check(strategy([123, 456], []) == .applications, "both capture processes excluded")
+  check(strategy([], [10, 11, 12]) == .windows, "window-only inventory can start scrolling")
+  check(strategy([456], [10]) == .otherApps && strategy([], []) == .otherApps,
+    "missing host and preview never produce an unrestricted scroll filter")
+  check(strategy([123], [10]) == .applications, "hidden editor does not block host exclusion")
+  let exclusions = CaptureWindows.excludedIDs(known: [10, 11, 12, 16],
+    owners: [13: 123, 14: 456, 15: 789, 16: 456], processes: [123, 456], settings: 16)
+  check(exclusions == [10, 11, 12, 13, 14], "exclude anonymous panels and both processes but keep settings and other apps")
+  check(CaptureWindows.excludedIDs(known: [10, 11, 12], owners: [:], processes: [123],
+    settings: nil) == [10, 11, 12], "missing application list falls back to overlay IDs")
+  sample.suspendCapture(token)
+  check(!sample.switches.isVisible && !sample.dimensions.isVisible && !sample.paletteWindow.isVisible
+    && !sample.glow.isVisible, "hide all editor overlays before recapture")
   sample.resumeCapture(UUID())
   check(!sample.window.isVisible, "stale capture cannot restore editor")
   sample.resumeCapture(token)
-  check(sample.window.isVisible && sample.recaptureID == nil, "cancel restores original editor")
+  check(sample.window.isVisible && sample.recaptureID == nil && sample.switches.isVisible
+    && sample.dimensions.isVisible && sample.paletteWindow.isVisible && sample.glow.isVisible,
+    "cancel restores original editor and overlays")
   sample.captureArea = nil
   sample.layout()
   check(!sample.switches.isVisible, "no screen actions for imported images")

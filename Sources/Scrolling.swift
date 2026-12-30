@@ -164,17 +164,18 @@ final class ScrollSession: ObservableObject {
       origin.x = area.minX - 630
     }
     controls.setFrame(CGRect(origin: origin, size: CGSize(width: 620, height: 66)), display: true)
+    // Register the preview before taking the window inventory. Reuse this exact
+    // window for every thumbnail so the window-ID fallback covers later frames.
+    side.hasShadow = false
+    side.setFrame(CGRect(x: x, y: origin.y, width: 32, height: 32), display: false)
+    side.orderFrontRegardless()
     border.orderFrontRegardless()
     controls.makeKeyAndOrderFront(nil)
     let frame = screen.frame
     task = Task { @MainActor in
       do {
-        let content = try await SCShareableContent.excludingDesktopWindows(
-          false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first(where: { $0.displayID == id }) else {
-          throw Failure("找不到当前显示器")
-        }
-        let filter = try CaptureWindows.filter(display, content: content, scrolling: true)
+        let (filter, content) = try await CaptureWindows.scrollingFilter(
+          displayID: id, panels: [border, controls, side])
         let cfg = SCStreamConfiguration()
         cfg.sourceRect = rect
         cfg.showsCursor = false
