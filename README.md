@@ -79,10 +79,10 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.6.4（Build 28） | 备用下载 |
+| Mac 机型 | Pointo 1.6.5（Build 29） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.6.4/Pointo-1.6.4-macOS-arm64.dmg)（5.2 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.6.4/Pointo-1.6.4-macOS-arm64.zip)（2.4 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.6.4/Pointo-1.6.4-macOS-x86_64.dmg)（5.3 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.6.4/Pointo-1.6.4-macOS-x86_64.zip)（2.4 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.6.5/Pointo-1.6.5-macOS-arm64.dmg)（5.2 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.6.5/Pointo-1.6.5-macOS-arm64.zip)（2.4 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.6.5/Pointo-1.6.5-macOS-x86_64.dmg)（5.3 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.6.5/Pointo-1.6.5-macOS-x86_64.zip)（2.4 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -90,7 +90,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.6.4)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.6.5)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 
@@ -129,7 +129,7 @@ Pointo 常驻菜单栏，隐藏图标后重新打开应用即可进入设置。�
 - **临时文件**　为支持带文件名粘贴和拖出图片，拷贝或拖出时会在系统临时目录的 `Pointo-<uid>/Clipboard` 暂存 PNG。快捷指令的输入文件放在 `Runs` 下，运行结束后尝试删除。应用启动时尝试清理这两个目录内超过 24 小时的临时子目录。
 - **登录启动**　如果系统拒绝自动注册，可在「系统设置 → 通用 → 登录项与扩展」手动添加已安装的应用。
 - **重新编辑**　「允许恢复上次截图」默认关闭。开启后保留最近一次编辑输出的原图和标注，10 分钟后释放。可继续标注的贴图单独保留原图直到关闭。原图可能包含遮挡前的内容。
-- **检查更新**　在「设置 → 通用设置」选择「检查更新…」。可选的每日检查只提醒，不自动下载。
+- **检查更新**　在「设置 → 关于 → 软件更新」选择「检查更新…」。可选的每日检查只提醒，不自动下载。
   - 从 1.4.8 起，「重启并更新」会下载匹配芯片的 ZIP，校验大小、SHA-256、应用标识、版本、架构和代码签名。点击「重启并更新」即可替换并启动新版。请从系统或个人「应用程序」文件夹运行 Pointo.app。若系统禁止替换，请从发布页手动安装。临时签名仍可能需要重新确认录屏权限。
   - 应用内下载的 ZIP 位于当前用户的临时目录。取消更新、正常退出或安装完成时会清理。异常中断留下的临时文件会在后续启动时清理（保留至少 24 小时）。启动失败时尝试恢复旧版。
   - 1.4.4 至 1.4.7 会将 DMG 保存到「下载」并打开安装盘，仍需退出并手动拖入「应用程序」。旧版下载的 DMG 不会自动删除。1.4.3 及更早版本请从发布页手动下载。

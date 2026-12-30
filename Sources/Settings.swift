@@ -64,12 +64,12 @@ enum Page: String, CaseIterable {
   case about = "关于"
   var subtitle: String {
     switch self {
-    case .general: return "外观、启动、截图权限与软件更新"
+    case .general: return "外观、启动与截图权限"
     case .keys: return "全局操作、编辑器与常用键位"
     case .style: return "标注工具、保存位置与重复截图"
     case .language: return "本机 OCR 与 macOS 系统翻译"
     case .flows: return "管理工具栏中的快捷指令"
-    case .about: return "Pointo 的版本与应用信息"
+    case .about: return "版本、软件更新与应用信息"
     }
   }
   var symbol: String {
@@ -642,46 +642,6 @@ struct SettingsView: View {
       switchRow("自动吸附窗口", "单击截取高亮窗口，拖动自由框选。按空格临时切换。", $p.snapWindows)
       switchRow("允许恢复上次截图", "含遮挡前原图和标注。保留 10 分钟，关闭或退出即清除。", $p.allowRecovery)
     }
-    card("软件更新") {
-      setting("当前版本  ·  Pointo \(appVersion)") {
-        Button {
-          updates.check()
-        } label: {
-          Text(updates.checking ? "正在检查…" : "检查更新…")
-        }.disabled(updates.checking || updates.downloading || updates.ready)
-      }
-      switchRow(
-        "自动检查更新", "每天向 GitHub 查询一次正式版，仅提醒，不自动下载。",
-        Binding(
-          get: { updates.automatic },
-          set: {
-            if WindowBridge.child {
-              WindowBridge.shared.post(.automatic($0))
-            } else {
-              updates.automatic = $0
-            }
-          }))
-      if !updates.message.isEmpty {
-        HStack {
-          Text(updates.message).settingsNote().fixedSize(horizontal: false, vertical: true)
-          Spacer()
-          if updates.available != nil, let url = updates.releasePage {
-            if updates.installing {
-              ProgressView().controlSize(.small)
-            } else if updates.ready {
-              Button("取消") { updates.discardDownload() }.help("删除已下载的更新")
-              Button("重启并更新") { updates.restart() }
-            } else if updates.downloading {
-              ProgressView().controlSize(.small)
-              Button("取消") { updates.cancelDownload() }
-            } else {
-              Link("发布页 ↗", destination: url)
-              Button("下载更新") { updates.download() }.help("下载并校验，确认重启后安装")
-            }
-          }
-        }
-      }
-    }
   }
   @ViewBuilder var keys: some View {
     keyGroup("全局快捷键", "可从菜单栏或用快捷键主动接图。Pointo 不监听剪贴板和截图目录。", group: 0, commands: globalCommands)
@@ -962,6 +922,46 @@ struct SettingsView: View {
       Text("不重造 macOS 已有的截图，只补齐它缺少的标注。")
         .font(.body).foregroundStyle(.secondary).padding(.top, 5)
     }.frame(maxWidth: .infinity).padding(.bottom, 12).listRowBackground(Color.clear)
+    card("软件更新") {
+      setting("手动检查") {
+        Button {
+          updates.check()
+        } label: {
+          Text(updates.checking ? "正在检查…" : "检查更新…")
+        }.disabled(updates.checking || updates.downloading || updates.ready)
+      }
+      switchRow(
+        "自动检查更新", "每天向 GitHub 查询一次正式版，仅提醒，不自动下载。",
+        Binding(
+          get: { updates.automatic },
+          set: {
+            if WindowBridge.child {
+              WindowBridge.shared.post(.automatic($0))
+            } else {
+              updates.automatic = $0
+            }
+          }))
+      if !updates.message.isEmpty {
+        HStack {
+          Text(updates.message).settingsNote().fixedSize(horizontal: false, vertical: true)
+          Spacer()
+          if updates.available != nil, let url = updates.releasePage {
+            if updates.installing {
+              ProgressView().controlSize(.small)
+            } else if updates.ready {
+              Button("取消") { updates.discardDownload() }.help("删除已下载的更新")
+              Button("重启并更新") { updates.restart() }
+            } else if updates.downloading {
+              ProgressView().controlSize(.small)
+              Button("取消") { updates.cancelDownload() }
+            } else {
+              Link("发布页 ↗", destination: url)
+              Button("下载更新") { updates.download() }.help("下载并校验，确认重启后安装")
+            }
+          }
+        }
+      }
+    }
     card("应用信息") {
       setting("开发者") { Text("hooweiwei") }
       if let raw = Bundle.main.object(forInfoDictionaryKey: "PointoGitHubURL") as? String,

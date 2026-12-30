@@ -78,15 +78,6 @@ private struct ScrollPreview: View {
         )
         .frame(height: max(3, unit * CGFloat(session.viewport)))
         .offset(y: unit * CGFloat(max(0, top - rows.lowerBound)))
-        if rows.count < session.total {
-          let scale = box.size.height / CGFloat(session.total)
-          Capsule().fill(.black.opacity(0.55)).frame(width: 6)
-            .overlay(alignment: .top) {
-              Capsule().fill(.white).frame(width: 4, height: max(4, scale * CGFloat(rows.count)))
-                .offset(y: scale * CGFloat(rows.lowerBound))
-            }
-            .offset(x: box.size.width - 10)
-        }
       }
       .clipShape(RoundedRectangle(cornerRadius: 6))
     }

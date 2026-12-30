@@ -243,7 +243,7 @@ final class UpdateChecker: ObservableObject {
     restartPending = false
     installing = false
     if WindowBridge.shared.canRoute && !WindowBridge.shared.remote {
-      DispatchQueue.main.async { controller.settings(.general) }
+      DispatchQueue.main.async { controller.settings(.about) }
     }
     staged = nil
     message = (error as? Failure)?.message ?? "更新失败，请从发布页手动安装。"
@@ -330,7 +330,7 @@ final class UpdateChecker: ObservableObject {
           controller.delayTimer == nil, defaults.string(forKey: "updateNotified") != version
         {
           defaults.set(version, forKey: "updateNotified")
-          notice("Pointo \(version) 已发布 · 在通用设置中查看")
+          notice("Pointo \(version) 已发布 · 在「关于」中查看")
         }
       } catch {
         message = (error as? Failure)?.message ?? "无法获取版本信息，请稍后重试。"
