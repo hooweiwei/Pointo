@@ -259,12 +259,12 @@ func runChecks() {
     upgrade.prepareAfterUpdate(version: "1.5.3", store: store)
     pump()
     check(events == ["reset"] && !upgrade.resetting, "upgrade cleans once without prompts")
-    check(!upgrade.canCapture() && events == ["reset", "request"],
-      "system owns the first post-upgrade prompt including denial")
-    check(!upgrade.canCapture() && events == ["reset", "request", "update", "settings"],
+    check(!upgrade.canCapture() && events == ["reset", "update", "request"],
+      "upgrade guide precedes system registration without opening settings twice")
+    check(!upgrade.canCapture() && events == ["reset", "update", "request", "update", "settings"],
       "explicit retry uses the guide and settings without another request")
     upgrade.openPermissions()
-    check(events.last == "settings" && events.count == 5, "no repeated system prompt in same session")
+    check(events.last == "settings" && events.count == 6, "no repeated system prompt in same session")
     events = []
     let restart = upgradedApp()
     restart.prepareAfterUpdate(version: "1.5.3", store: store)
@@ -283,7 +283,13 @@ func runChecks() {
     pending.prepareAfterUpdate(version: "1.5.5", store: store)
     check(!pending.canCapture() && events.isEmpty, "capture waits for cleanup")
     pump()
-    check(events == ["reset", "request"], "early capture gets only the system prompt after cleanup")
+    check(events == ["reset", "update", "request"], "early capture gets upgrade guide after cleanup")
+    events = []
+    let pendingSettings = upgradedApp()
+    pendingSettings.prepareAfterUpdate(version: "1.5.5.1", store: store)
+    pendingSettings.authorize()
+    pump()
+    check(events == ["reset", "request"], "preferences keep the system-first flow during cleanup")
     events = []
     let delayed = upgradedApp()
     delayed.prepareAfterUpdate(version: "1.5.6", store: store)
@@ -345,8 +351,13 @@ func runChecks() {
       })
     access.confirmRepair()
     check(prompts.isEmpty, "no repair before troubleshooting")
-    check(!access.canCapture() && prompts.isEmpty && requests == 1 && resets == 0
+    check(!access.canCapture() && prompts == [.update] && requests == 0 && resets == 0
+      && settings == 0 && !access.needsRestart, "cancel upgrade guide leaves system access untouched")
+    accept = true
+    check(!access.canCapture() && prompts == [.update, .update] && requests == 1 && resets == 0
       && settings == 0 && access.needsRestart, "system denial does not open preferences")
+    accept = false
+    prompts.removeAll()
     access.authorize()
     check(prompts == [.update] && settings == 0 && requests == 1, "cancel retry leaves settings closed")
     accept = true

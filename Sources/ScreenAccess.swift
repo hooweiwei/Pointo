@@ -11,7 +11,8 @@ final class ScreenAccess: ObservableObject {
   private var deniedByCapture = false
   private var upgraded: Bool
   private var preparingUpgrade = false
-  private var authorizationPending = false
+  private enum AuthorizationSource { case capture, preferences }
+  private var authorizationPending: AuthorizationSource?
   private static let requestKey = "screenCaptureRequestedVersion"
   private let requestHistory: UserDefaults?
   private var hasRequestedAccess: Bool
@@ -81,9 +82,9 @@ final class ScreenAccess: ObservableObject {
       resetting = false
       preparingUpgrade = false
       refresh()
-      if authorizationPending {
-        authorizationPending = false
-        if !allowed { _ = beginAuthorization() }
+      if let source = authorizationPending {
+        authorizationPending = nil
+        if !allowed { _ = beginAuthorization(from: source) }
       }
     }
   }
@@ -152,33 +153,44 @@ final class ScreenAccess: ObservableObject {
       return
     }
     if preparingUpgrade {
-      authorizationPending = true
+      if authorizationPending == nil { authorizationPending = .preferences }
       return
     }
     guard !resetting, !requesting else { return }
     refresh()
     guard !allowed else { return }
-    _ = beginAuthorization()
+    _ = beginAuthorization(from: .preferences)
   }
 
   // The first request may present macOS's own Open Settings / Deny dialog.
   // Its Bool is not a button choice. Never chain another dialog or deep link.
-  private func beginAuthorization() -> Bool {
-    if !hasRequestedAccess && !deniedByCapture { return askSystem() }
+  private func beginAuthorization(from source: AuthorizationSource) -> Bool {
+    if !hasRequestedAccess && !deniedByCapture {
+      if source == .capture && upgraded {
+        // A reset removes the system entry. Register it only after the user accepts the guide.
+        requesting = true
+        let proceed = confirm(.update)
+        requesting = false
+        guard proceed else { return false }
+        refresh()
+        if allowed { return true }
+      }
+      return askSystem()
+    }
     showHelp()
     return false
   }
 
   func canCapture() -> Bool {
     if preparingUpgrade {
-      authorizationPending = true
+      authorizationPending = .capture
       return false
     }
     guard !resetting, !requesting else { return false }
     refresh()
     // A fresh capture can verify a stale positive preflight after returning from Settings.
     if allowed || deniedByCapture { return true }
-    return beginAuthorization()
+    return beginAuthorization(from: .capture)
   }
 
   func captureSucceeded() {
