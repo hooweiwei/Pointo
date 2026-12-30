@@ -32,6 +32,25 @@ struct Naming: Equatable {
     CharacterSet(charactersIn: "._-"))
   private static let token = try! NSRegularExpression(pattern: #"\{[^{}]*\}"#)
 
+  // Ranges match NSTextView UTF-16 offsets, including emoji in literal text.
+  var templateParts: [(text: String, range: NSRange)] {
+    let source = template as NSString
+    var result: [(String, NSRange)] = []
+    var cursor = 0
+    func append(_ range: NSRange) {
+      if range.length > 0 { result.append((source.substring(with: range), range)) }
+    }
+    for match in Self.token.matches(
+      in: template, range: NSRange(location: 0, length: source.length))
+    {
+      append(NSRange(location: cursor, length: match.range.location - cursor))
+      append(match.range)
+      cursor = NSMaxRange(match.range)
+    }
+    append(NSRange(location: cursor, length: source.length - cursor))
+    return result
+  }
+
   private static func filter(_ text: String) -> String {
     text.components(separatedBy: invalid).joined(separator: "_")
   }

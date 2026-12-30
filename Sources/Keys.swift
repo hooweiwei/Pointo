@@ -9,11 +9,15 @@ let globalActions = [
   (title: "标注剪贴板图片", icon: "doc.on.doc", tag: 1),
   (title: "固定剪贴板图片", icon: "pin", tag: 2),
   (title: "显示或隐藏全部贴图", icon: "pin.slash", tag: 4),
+  (title: "打开图片并标注", icon: "folder", tag: 3),
+  (title: "继续编辑上次图片", icon: "clock.arrow.circlepath", tag: 13),
+  (title: "返回当前标注窗口", icon: "pencil", tag: 5),
 ]
 // Titles stored in existing keyboard preferences remain stable across menu copy changes.
 func commandLabel(_ name: String) -> String {
   switch name {
   case "截图并标注": return "框选或窗口截图"
+  case "打开图片并标注": return "打开图片并标注…"
   case "固定": return "将图片置顶"
   case "全屏截图并标注": return "全屏截图"
   case "重复上次截图区域": return "重复截取上次区域"

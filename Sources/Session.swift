@@ -51,8 +51,19 @@ final class Draft {
   }
 }
 
-final class RecentEdit {
+final class RecentEdit: ObservableObject {
   static let shared = RecentEdit()
+  @Published private(set) var available = false
+  func receiveAvailability(_ value: Bool) {
+    if WindowBridge.child && available != value { available = value }
+  }
+  func clearFromSettings() {
+    if WindowBridge.child {
+      if !WindowBridge.shared.post(.clearDraft) { notice("无法清除暂存图片，请重试") }
+    } else {
+      clear()
+    }
+  }
   private var draft: Draft?
   private var deadline = Date.distantPast
   private var expiry: Timer?
@@ -64,6 +75,7 @@ final class RecentEdit {
     expiry?.invalidate()
     expiry = nil
     draft = nil
+    if available { available = false }
   }
   func remember(_ editor: Editor, existing: Draft? = nil, lifetime: TimeInterval = 600) {
     clear()
@@ -84,6 +96,7 @@ final class RecentEdit {
     clear()
     guard Preferences.shared.allowRecovery else { return }
     self.draft = draft
+    available = true
     deadline = Date().addingTimeInterval(lifetime)
     expiry = Timer.scheduledTimer(withTimeInterval: lifetime, repeats: false) { [weak self] _ in
       self?.clear()

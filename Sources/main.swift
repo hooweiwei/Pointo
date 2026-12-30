@@ -256,7 +256,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       let conflict = prefs.failures.contains(action.title)
       add(
         title + (conflict ? "（快捷键冲突）" : ""), action.icon, tag,
-        conflict ? "" : prefs.keys[action.title] ?? "")
+        conflict ? "" : prefs.keys[action.title] ?? (tag == 3 ? "⌘O" : ""))
     }
     menu.autoenablesItems = false
     if scrolling != nil {
@@ -266,16 +266,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       add("取消延迟截图", "xmark.circle", 15)
     } else {
       if editor != nil || WindowBridge.shared.state?.editor == true {
-        add("返回当前标注窗口", "pencil", 5)
+        command(5)
       }
       if prefs.allowRecovery && RecentEdit.shared.current != nil {
-        add("继续编辑上次图片", "clock.arrow.circlepath", 13)
+        command(13)
       }
     }
     if !menu.items.isEmpty { menu.addItem(.separator()) }
     command(0)
     command(1)
-    add("打开图片并标注…", "folder", 3, "⌘O")
+    command(3)
     menu.addItem(.separator())
     command(11)
     if scrolling == nil { command(16) }
@@ -411,11 +411,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       for pin in pins {
         if hide { pin.panel.orderOut(nil) } else { pin.panel.orderFrontRegardless() }
       }
-    case 13: if let draft = RecentEdit.shared.current { _ = reopen(draft) }
+    case 13:
+      guard prefs.allowRecovery else {
+        notice("请先在「标注与保存」开启「允许继续编辑上次图片」")
+        return
+      }
+      guard let draft = RecentEdit.shared.current else {
+        notice("没有可继续编辑的图片")
+        return
+      }
+      _ = reopen(draft)
     case 14: for pin in pins { pin.panel.ignoresMouseEvents = false }
     case 5:
+      guard let editor else { notice("当前没有标注窗口"); return }
       NSApp.activate(ignoringOtherApps: true)
-      editor?.window.makeKeyAndOrderFront(nil)
+      editor.window.makeKeyAndOrderFront(nil)
     case 6: settings(.keys)
     case 7:
       settings(.extensions)

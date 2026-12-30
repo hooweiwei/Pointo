@@ -78,7 +78,7 @@ final class WindowBridge {
       }
       self?.receiveHost(packet)
     }
-    for publisher in [ScreenAccess.shared.objectWillChange, UpdateChecker.shared.objectWillChange] {
+    for publisher in [ScreenAccess.shared.objectWillChange, UpdateChecker.shared.objectWillChange, RecentEdit.shared.objectWillChange] {
       publisher.sink { [weak self] in
         DispatchQueue.main.async { self?.publishHost() }
       }.store(in: &observers)
@@ -277,6 +277,7 @@ final class WindowBridge {
       post(.exiting)
       exit(0)
     case .host(let snapshot):
+      RecentEdit.shared.receiveAvailability(snapshot.hasDraft)
       ScreenAccess.shared.receive(snapshot)
       UpdateChecker.shared.receive(snapshot)
       if c.prefs.failures != snapshot.failures { c.prefs.failures = snapshot.failures }
@@ -331,6 +332,9 @@ final class WindowBridge {
       if ok { c.prefs.keys[name] = key.isEmpty ? nil : key }
       post(.registered(name, key, ok))
       publishHost()
+    case .clearDraft:
+      RecentEdit.shared.clear()
+      publishHost()
     case .draft(let sheet, let name, let source):
       RecentEdit.shared.accept(Draft(packet: packet, sheet: sheet, name: name, source: source))
     case .permissions: ScreenAccess.shared.openPermissions()
@@ -375,6 +379,6 @@ final class WindowBridge {
           checking: u.checking, downloading: u.downloading, installing: u.installing,
           staged: u.staged != nil,
           available: u.available, message: u.message, automatic: u.automatic,
-          failures: controller.prefs.failures)))
+          hasDraft: RecentEdit.shared.available, failures: controller.prefs.failures)))
   }
 }

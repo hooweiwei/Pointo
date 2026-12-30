@@ -89,6 +89,7 @@ struct HostState: Codable {
   var available: String?
   var message: String
   var automatic: Bool
+  var hasDraft: Bool
   var failures: Set<String>
 }
 
@@ -103,6 +104,7 @@ enum WindowMessage: Codable {
   case state(WindowState)
   case host(HostState)
   case preferences, restore, quit, cancelled, idle
+  case clearDraft
   case draft(Sheet, String, URL?)
   case register(String, String)
   case registered(String, String, Bool)

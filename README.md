@@ -79,10 +79,10 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.7.0（Build 31） | 备用下载 |
+| Mac 机型 | Pointo 1.8.0（Build 32） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.7.0/Pointo-1.7.0-macOS-arm64.dmg)（5.3 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.7.0/Pointo-1.7.0-macOS-arm64.zip)（2.4 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.7.0/Pointo-1.7.0-macOS-x86_64.dmg)（5.3 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.7.0/Pointo-1.7.0-macOS-x86_64.zip)（2.5 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.8.0/Pointo-1.8.0-macOS-arm64.dmg)（5.3 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.8.0/Pointo-1.8.0-macOS-arm64.zip)（2.4 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.8.0/Pointo-1.8.0-macOS-x86_64.dmg)（5.4 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.8.0/Pointo-1.8.0-macOS-x86_64.zip)（2.5 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -90,7 +90,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.7.0)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.8.0)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 
@@ -117,7 +117,8 @@ Pointo 常驻菜单栏，隐藏图标后重新打开应用即可进入设置。�
 **任选一种方式开始。**
 
 - **沿用系统截图**　按 ⌃⇧⌘4 将选区截到剪贴板，点菜单栏的「标注剪贴板图片」。也可以用「打开图片并标注…」编辑本地文件。这两种方式都不需要给 Pointo 录屏权限。
-- **直接截图**　点击「框选或窗口截图」，首次按提示允许屏幕录制。单击高亮窗口，或拖动框选。空格切换窗口吸附，Esc 取消。菜单栏还支持全屏和延迟截图。全新安装不占用全局热键，可在「设置 → 快捷键」绑定。
+- **直接截图**　点击「框选或窗口截图」，首次按提示允许屏幕录制。单击高亮窗口，或拖动框选。空格切换窗口吸附，Esc 取消。菜单栏还支持全屏和延迟截图。全新安装不占用全局快捷键，可在「设置 → 快捷键 → 全局操作」绑定。
+- **找回标注**　可为「打开图片并标注」「返回当前标注窗口」「继续编辑上次图片」分别绑定全局快捷键。继续编辑需在「标注与保存」开启恢复，默认关闭。最多暂存 10 分钟，包含遮挡前原图，可点「立即清除」移除恢复记录。
 
 ## 权限与文件
 

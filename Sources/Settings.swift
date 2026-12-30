@@ -431,8 +431,36 @@ private struct NamingSettings: View {
             }
           }.fixedSize()
         }
+        let parts = naming.templateParts
+        if !parts.isEmpty {
+          ScrollView(.horizontal) {
+            HStack(spacing: 4) {
+              ForEach(parts.indices, id: \.self) { index in
+                let part = parts[index]
+                let variable = Self.variables.first { $0.0 == part.text }
+                Button {
+                  field.window?.makeFirstResponder(field)
+                  if let editor = field.currentEditor() as? NSTextView,
+                    editor.string == naming.template
+                  {
+                    editor.setSelectedRange(part.range)
+                    editor.scrollRangeToVisible(part.range)
+                  }
+                } label: {
+                  Text(variable?.1 ?? part.text).lineLimit(1)
+                    .padding(.horizontal, 6).padding(.vertical, 4)
+                    .background(
+                      variable == nil
+                        ? Color.secondary.opacity(0.1) : Color.accentColor.opacity(0.15),
+                      in: RoundedRectangle(cornerRadius: 5))
+                }.buttonStyle(.plain).help("在模板中选中" + part.text)
+              }
+            }
+          }
+        }
         TemplateField(value: $naming.template, field: field)
-        Text("可输入固定文字和分隔符，扩展名 .png 自动添加。").settingsNote()
+        Text(parts.isEmpty ? "输入文字或插入变量，自动添加 .png。" : "点选上方标签可替换对应内容。可输入文字和分隔符，自动添加 .png。")
+          .settingsNote()
       }
       LabeledContent("文件名预览") {
         Text(naming.filename(Date(), app: "Safari", title: "订单详情", number: sequence + 1))
@@ -459,6 +487,12 @@ final class SettingsNavigation: ObservableObject {
     case tools = "标注工具"
     case reference = "操作速查"
   }
+  @Published var highlightedCommand: String?
+  func locateShortcut(_ command: String) {
+    keyTab = .global
+    highlightedCommand = command
+    page = .keys
+  }
   @Published var keyTab = KeyTab.global
   @Published var showFlows = false
   @Published var page: Page
@@ -466,6 +500,7 @@ final class SettingsNavigation: ObservableObject {
 }
 
 struct SettingsView: View {
+  @ObservedObject private var recent = RecentEdit.shared
   @ObservedObject var p = Preferences.shared
   @ObservedObject var flows = Flows.shared
   @ObservedObject var navigation: SettingsNavigation
@@ -481,7 +516,17 @@ struct SettingsView: View {
       SettingsSidebar(page: $navigation.page)
       Group {
         if page == .keys {
-          ScrollView { LazyVStack(alignment: .leading, spacing: 0) { keys }.padding(20) }
+          ScrollViewReader { proxy in
+            ScrollView { LazyVStack(alignment: .leading, spacing: 0) { keys }.padding(20) }
+              .task(id: navigation.highlightedCommand) {
+                guard let name = navigation.highlightedCommand else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                proxy.scrollTo(name, anchor: .center)
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { navigation.highlightedCommand = nil }
+              }
+          }
         } else {
           Form {
             switch page {
@@ -512,8 +557,7 @@ struct SettingsView: View {
             .frame(height: SettingsWindow.headerHeight)
             .background {
               if overlapsHeader {
-                Rectangle().fill(.regularMaterial)
-                  .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.45))
+                Color(nsColor: .windowBackgroundColor)
                   .overlay(alignment: .bottom) { SettingsSeparator(axis: .horizontal) }
               } else {
                 Color(nsColor: .windowBackgroundColor)
@@ -528,7 +572,8 @@ struct SettingsView: View {
         p.recording = nil
         p.warning = ""
       }
-      .onChange(of: page) { _, _ in
+      .onChange(of: page) {
+        if page != .keys { navigation.highlightedCommand = nil }
         overlapsHeader = false
         p.recording = nil
         p.warning = ""
@@ -751,6 +796,12 @@ struct SettingsView: View {
             }
           }
         }.keyRow(first: row == rows.first, last: row == rows.last)
+          .overlay {
+            if navigation.highlightedCommand == row.first {
+              RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2)
+                .allowsHitTesting(false)
+            }
+          }.id(row[0])
       }
       Spacer().frame(height: 20).accessibilityHidden(true)
     }
@@ -820,9 +871,14 @@ struct SettingsView: View {
       switchRow(
         "允许继续编辑上次图片", "暂存最近一次输出的原图和标注，最多保留 10 分钟。原图包含隐私遮挡前的内容。关闭此选项或退出 Pointo 后清除。",
         $p.allowRecovery)
+      if p.allowRecovery {
+        setting(recent.available ? "已暂存 1 张图片" : "暂无可恢复的图片", "清除仅影响恢复记录，已打开的图片和贴图不受影响。") {
+          Button("立即清除") { recent.clearFromSettings() }.disabled(!recent.available)
+        }
+      }
     }
     card("保存") {
-      setting("手动保存时默认打开", fixed ? folder?.path ?? "" : FolderChoice.last.rawValue) {
+      setting("手动保存时默认打开", fixed ? folder?.path ?? "" : "按 ⌘S 保存时使用，可临时更改。") {
         SettingsPopup(
           selection: Binding<FolderChoice>(
             get: { fixed ? .choose : .last },
@@ -873,8 +929,7 @@ struct SettingsView: View {
       }
       setting("全局快捷键") {
         Button(p.keys["重复上次截图区域"] ?? "设置快捷键…") {
-          navigation.keyTab = .global
-          navigation.page = .keys
+          navigation.locateShortcut("重复上次截图区域")
         }
       }
     }

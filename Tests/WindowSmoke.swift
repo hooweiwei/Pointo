@@ -22,6 +22,7 @@ func windowSmoke() {
   func elapsed() -> Double { ProcessInfo.processInfo.systemUptime - start }
   var phase = 0
   var uiPhase = 0
+  var didClear = false
   var cycles = 0
   var closed = 0.0
   var childPID: pid_t?
@@ -60,7 +61,18 @@ func windowSmoke() {
           e.close()
           uiPhase = 2
         } else if uiPhase == 2, let p = c.pins.first, !p.panel.isVisible {
-          p.closePin()
+          if !didClear {
+            guard RecentEdit.shared.available else { return }
+            RecentEdit.shared.clearFromSettings()
+            didClear = true
+            uiPhase = 7
+          } else {
+            p.closePin()
+            uiPhase = 1
+          }
+        } else if uiPhase == 7 && !RecentEdit.shared.available {
+          precondition(c.prefs.allowRecovery)
+          c.pins.first?.closePin()
           uiPhase = 1
         }
         if WindowBridge.child { return }
@@ -93,6 +105,10 @@ func windowSmoke() {
         c.invoke(4)
         phase = 3
       case 3 where single ? c.pins.isEmpty : b.state?.pins == 0:
+        if cycles == 0 {
+          precondition(RecentEdit.shared.current == nil && c.prefs.allowRecovery)
+          print("PASS clear from settings without disabling recovery")
+        }
         cycles += 1
         closed = elapsed()
         phase = cycles == 6 ? 4 : 1

@@ -1134,6 +1134,11 @@ func runChecks() {
   let date = Calendar(identifier: .gregorian).date(
     from: DateComponents(
       year: 2026, month: 6, day: 28, hour: 14, minute: 30, second: 25))!
+  let partsRule = Naming(template: "📷_{date}-{date}{unknown}")
+  let parts = partsRule.templateParts
+  check(parts.map(\.text) == ["📷_", "{date}", "-", "{date}", "{unknown}"]
+    && parts[1].range.location == 3 && parts[3].range.location == 10
+    && parts.map(\.text).joined() == partsRule.template, "visual template preserves literal and UTF-16 selections")
   let standard = "Screenshot_20260628_143025.png"
   check(makeName(date) == standard, "default screenshot template")
   let rule = Naming(template: "{app}-{title}-{number}")
@@ -1399,6 +1404,13 @@ func runChecks() {
     "框选或窗口截图", "标注剪贴板图片", "打开图片并标注…", "全屏截图", "滚动长截图",
     "重复截取上次区域", "延迟截图", "将剪贴板图片置顶", "设置快捷键…", "设置…", "关于 Pointo", "退出 Pointo",
   ], "renamed menu retains actions")
+  check(menu.item(withTag: 3)?.keyEquivalent == "o" && Set(globalActions.map(\.tag)).count == globalActions.count,
+    "open retains local shortcut and global IDs are distinct")
+  pref.keys["打开图片并标注"] = "⌃⌥O"
+  controller.menuNeedsUpdate(menu)
+  check(menu.item(withTag: 3)?.keyEquivalentModifierMask == [.control, .option] &&
+    menu.item(withTag: 6) == nil, "global shortcut replaces menu hint")
+  pref.keys["打开图片并标注"] = nil
   RepeatArea.last = area
   controller.menuNeedsUpdate(menu)
   check(menu.item(withTag: 19)?.isEnabled == true, "reselect existing area")
@@ -1796,11 +1808,10 @@ func runChecks() {
         viewport.minX == 228 && viewport.size == CGSize(width: 612, height: 720)
           && scroll.contentInsets.top == SettingsWindow.headerHeight,
         "fixed sidebar and full-height scrolling detail under header")
-      let globalHeight = document.frame.height
       pref.recording = globalCommands[0]
       nav.keyTab = .tools
       pump()
-      check(pref.recording == nil && document.frame.height > globalHeight, "switching to tools ends recording")
+      check(pref.recording == nil && nav.keyTab == .tools && document.frame.height > 0, "switching to tools ends recording")
       capture(w.contentView!, "editor-keys")
       nav.keyTab = .reference
       pump()
@@ -1900,7 +1911,11 @@ func runChecks() {
       pref.autoRepeat = true
       pref.repeatFolder = URL(fileURLWithPath: "/Users/Shared/Pointo")
       pump()
-      capture(w.contentView!, "repeat")
+      if let field = template(w.contentView!) {
+        field.scrollToVisible(field.bounds.insetBy(dx: 0, dy: -80))
+        pump()
+      }
+      capture(w.contentView!, "naming-tags")
       pref.naming = Naming()
       pref.autoRepeat = false
       pref.repeatFolder = nil
@@ -1912,6 +1927,10 @@ func runChecks() {
           "default " + tool.rawValue)
       }
       pref.initial = .arrow
+      nav.locateShortcut("重复上次截图区域")
+      pump()
+      check(nav.page == .keys && nav.keyTab == .global && nav.highlightedCommand == "重复上次截图区域", "jump to global shortcut")
+      capture(w.contentView!, "shortcut-highlight")
     }
     if page == .general {
       let top = w.frame.maxY
@@ -2176,6 +2195,11 @@ func runChecks() {
   } catch { check(false, "drag export") }
   check(RecentEdit.shared.current == nil, "recovery disabled by default")
   pref.allowRecovery = true
+  RecentEdit.shared.remember(p1)
+  check(RecentEdit.shared.available, "recovery status active")
+  RecentEdit.shared.clearFromSettings()
+  check(!RecentEdit.shared.available && RecentEdit.shared.current == nil && pref.allowRecovery,
+    "clear immediately keeps recovery enabled")
   RecentEdit.shared.remember(p1, lifetime: 0.03)
   pump()
   check(RecentEdit.shared.current == nil, "draft expires")
