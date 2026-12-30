@@ -465,6 +465,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   var start: CGPoint = .zero, before: Sheet?, handleIndex: Int?
   var typing: InlineText?
   var sampled: RGB?, format = "HEX", pixels: CGImage?
+  private var samplingSession: UUID?
+  var showScreenSampler: (@escaping (NSColor?) -> Void) -> Void = {
+    NSColorSampler().show(selectionHandler: $0)
+  }
   private var sampleRect = CGRect.zero
   var styles: [String: Style] = [:], ink = palette[0]
   var privacyTask: Task<Void, Never>?
@@ -741,6 +745,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   @objc func customChanged(_ panel: NSColorPanel) { apply { $0.color = RGB(panel.color).hex } }
   func choose(_ next: Tool) {
+    samplingSession = nil
     finishText(true)
     endDrag()
     if selection != nil { canvas.needsDisplay = true }
@@ -758,7 +763,26 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     window.makeFirstResponder(canvas)
     refreshToolbar()
   }
+  private func pickScreenColor() {
+    guard samplingSession == nil else { return }
+    let previous = tool
+    if tool != .picker { choose(.picker) }
+    loupe?.orderOut(nil)
+    let session = UUID()
+    samplingSession = session
+    showScreenSampler { [weak self] color in
+      guard let self, self.samplingSession == session else { return }
+      self.samplingSession = nil
+      if let color {
+        self.sampled = RGB(color)
+        self.refreshToolbar()
+      } else if previous != .picker {
+        self.choose(previous)
+      }
+    }
+  }
   func sample(_ p: CGPoint, lock: Bool) {
+    guard samplingSession == nil else { return }
     let x = min(max(Int(canvasExtent.minX), Int(floor(p.x))), Int(canvasExtent.maxX) - 1)
     let y = min(max(Int(canvasExtent.minY), Int(floor(p.y))), Int(canvasExtent.maxY) - 1)
     if pixels == nil || !sampleRect.contains(CGPoint(x: x, y: y)) {
@@ -1092,10 +1116,12 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       if ocr == nil { ocr = TextService() }
       ocr?.begin(self, translate: n == "翻译")
     case "快捷指令": controller.workflowMenu(self)
+    case Tool.picker.rawValue: pickScreenColor()
     default: if let t = Tool(rawValue: n) { choose(t) }
     }
   }
   func handle(_ e: NSEvent) -> Bool {
+    if samplingSession != nil { return false }
     if outline.cropping {
       if e.keyCode == 53 { outline.finishCrop(cancel: true) }
       return true
@@ -1245,6 +1271,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     renderer.releaseCaches()
   }
   func close(restoreFocus: Bool = true) {
+    samplingSession = nil
     if NSColorPanel.sharedColorPanelExists {
       NSColorPanel.shared.setTarget(nil)
       NSColorPanel.shared.orderOut(nil)

@@ -47,8 +47,7 @@ enum ScreenPermissionPrompt {
     case .first, .update:
       a.messageText = self == .first ? "授权屏幕录制权限" : "更新后请重新确认录屏权限"
       let path = "系统设置 → 隐私与安全 → 录屏与系统录音\n请打开 Pointo 右侧的开关。"
-      a.informativeText =
-        path + "\n\n" + (self == .first ? "若 macOS 提示请求录屏权限，请按提示允许。" : "如果开关已打开，请退出并重新打开 Pointo。")
+      a.informativeText = path + "\n\n如果开关已打开，请退出并重新打开 Pointo。"
       let view = NSHostingView(rootView: ScreenPermissionIllustration(icon: a.icon))
       view.frame = NSRect(x: 0, y: 0, width: 280, height: 86)
       a.accessoryView = view

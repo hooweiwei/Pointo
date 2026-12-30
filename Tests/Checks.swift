@@ -259,8 +259,10 @@ func runChecks() {
     upgrade.prepareAfterUpdate(version: "1.5.3", store: store)
     pump()
     check(events == ["reset"] && !upgrade.resetting, "upgrade cleans once without prompts")
-    check(!upgrade.canCapture() && events == ["reset", "update", "request", "settings"],
-      "register new build before opening system permissions")
+    check(!upgrade.canCapture() && events == ["reset", "request"],
+      "system owns the first post-upgrade prompt including denial")
+    check(!upgrade.canCapture() && events == ["reset", "request", "update", "settings"],
+      "explicit retry uses the guide and settings without another request")
     upgrade.openPermissions()
     check(events.last == "settings" && events.count == 5, "no repeated system prompt in same session")
     events = []
@@ -281,7 +283,7 @@ func runChecks() {
     pending.prepareAfterUpdate(version: "1.5.5", store: store)
     check(!pending.canCapture() && events.isEmpty, "capture waits for cleanup")
     pump()
-    check(events == ["reset", "update", "request", "settings"], "guide follows cleanup on early capture")
+    check(events == ["reset", "request"], "early capture gets only the system prompt after cleanup")
     events = []
     let delayed = upgradedApp()
     delayed.prepareAfterUpdate(version: "1.5.6", store: store)
@@ -299,6 +301,24 @@ func runChecks() {
     retry.prepareAfterUpdate(version: "1.5.7", store: store)
     pump()
     check(events == ["reset", "reset"], "failed cleanup can retry on next launch")
+
+    events = []
+    func persistentAccess() -> ScreenAccess {
+      ScreenAccess(upgraded: false, requestHistory: store, preflight: { false },
+        request: { events.append("request"); return false },
+        reset: { fatalError() }, settings: { events.append("settings") },
+        confirm: { _ in events.append("guide"); return true })
+    }
+    store.set("0.0.1", forKey: "screenCaptureRequestedVersion")
+    persistentAccess().openPermissions()
+    check(events == ["request"], "old build does not suppress new system request")
+    persistentAccess().authorize()
+    check(events == ["request", "guide", "settings"], "restart after denial uses only the retry guide")
+    var immediate = false
+    let grantedNow = ScreenAccess(upgraded: false, preflight: { immediate },
+      request: { immediate = true; return true }, reset: { fatalError() },
+      settings: { fatalError() }, confirm: { _ in fatalError() })
+    check(grantedNow.canCapture() && grantedNow.allowed, "immediate system grant continues capture")
 
     var granted = false
     var accept = false
@@ -323,10 +343,12 @@ func runChecks() {
         prompts.append(prompt)
         return accept
       })
-    check(!access.canCapture() && prompts == [.update] && requests == 0 && resets == 0
-      && settings == 0 && !access.needsRestart, "cancel upgrade guide does not change permissions")
     access.confirmRepair()
-    check(prompts == [.update], "no repair before troubleshooting")
+    check(prompts.isEmpty, "no repair before troubleshooting")
+    check(!access.canCapture() && prompts.isEmpty && requests == 1 && resets == 0
+      && settings == 0 && access.needsRestart, "system denial does not open preferences")
+    access.authorize()
+    check(prompts == [.update] && settings == 0 && requests == 1, "cancel retry leaves settings closed")
     accept = true
     access.authorize()
     check(prompts == [.update, .update] && settings == 1 && resets == 0 && requests == 1
@@ -376,10 +398,13 @@ func runChecks() {
       confirm: { prompts.append($0); return accept })
     check(first.statusText == "未授权，版本更新后需重新授权。", "ungranted status")
     first.authorize()
-    check(prompts == [.first] && firstRequests == 0 && settings == 0 && !first.needsRestart, "cancel first settings guide")
+    check(prompts.isEmpty && firstRequests == 1 && settings == 0 && first.needsRestart,
+      "first settings authorization shows only the system prompt")
+    first.authorize()
+    check(prompts == [.first] && firstRequests == 1 && settings == 0, "cancel first retry guide")
     accept = true
     check(!first.canCapture() && prompts == [.first, .first] && settings == 1
-      && firstRequests == 1 && first.needsRestart && controller.prefsWindow == nil, "first capture registers before opening system page")
+      && firstRequests == 1 && first.needsRestart && controller.prefsWindow == nil, "retry deep links only once")
     granted = true
     first.refresh()
     first.authorize()
@@ -800,6 +825,27 @@ func runChecks() {
   check(
     RGB("#FF494D").value("HSL") == "359° 100% 64%"
       && RGB("#000000").value("CMYK") == "0% 0% 0% 100%", "color conversion")
+  let systemSampler = e.showScreenSampler
+  var completeSample: ((NSColor?) -> Void)?
+  var sessions = 0
+  e.showScreenSampler = { sessions += 1; completeSample = $0 }
+  e.choose(.arrow)
+  e.action("取色")
+  e.action("取色")
+  check(sessions == 1 && e.tool == .picker, "single desktop sampler session")
+  completeSample?(nil)
+  check(e.tool == .arrow && e.sampled == nil, "cancel restores drawing tool")
+  e.action("取色")
+  completeSample?(RGB("#4381FE").color)
+  check(e.sampled?.hex == "#4381FE" && e.pixels == nil, "desktop color independent of canvas")
+  e.action("取色")
+  completeSample?(nil)
+  check(e.sampled?.hex == "#4381FE", "cancel preserves previous desktop color")
+  e.action("取色")
+  e.choose(.rect)
+  completeSample?(.red)
+  check(e.tool == .rect && e.sampled == nil, "ignore stale desktop color")
+  e.showScreenSampler = systemSampler
   e.choose(.picker)
   e.sample(CGPoint(x: 125, y: 200), lock: true)
   check(e.sampled != nil, "picker")

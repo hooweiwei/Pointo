@@ -2,7 +2,7 @@ import AppKit
 import ScreenCaptureKit
 
 final class ScreenAccess: ObservableObject {
-  static let shared = ScreenAccess()
+  static let shared = ScreenAccess(requestHistory: defaults)
   static let resetArguments = ["reset", "ScreenCapture", "com.weiwei.pointo"]
   @Published private(set) var allowed = false
   @Published private(set) var resetting = false
@@ -11,8 +11,10 @@ final class ScreenAccess: ObservableObject {
   private var deniedByCapture = false
   private var upgraded: Bool
   private var preparingUpgrade = false
-  private var guidePending = false
-  private var requestedThisSession = false
+  private var authorizationPending = false
+  private static let requestKey = "screenCaptureRequestedVersion"
+  private let requestHistory: UserDefaults?
+  private var hasRequestedAccess: Bool
   private let preflight: () -> Bool
   private let request: () -> Bool
   private let reset: () async -> Bool
@@ -21,6 +23,7 @@ final class ScreenAccess: ObservableObject {
 
   init(
     upgraded: Bool = ScreenAccess.upgradedSinceGrant,
+    requestHistory: UserDefaults? = nil,
     preflight: @escaping () -> Bool = CGPreflightScreenCaptureAccess,
     request: @escaping () -> Bool = CGRequestScreenCaptureAccess,
     reset: @escaping () async -> Bool = ScreenAccess.resetRecord,
@@ -28,6 +31,9 @@ final class ScreenAccess: ObservableObject {
     confirm: @escaping (ScreenPermissionPrompt) -> Bool = { $0.present() }
   ) {
     self.upgraded = upgraded
+    self.requestHistory = requestHistory
+    hasRequestedAccess = requestHistory?.string(forKey: Self.requestKey) == appVersion
+      || requestHistory?.string(forKey: "captureGrantVersion") == appVersion
     self.preflight = preflight
     self.request = request
     self.reset = reset
@@ -62,14 +68,22 @@ final class ScreenAccess: ObservableObject {
     Task { @MainActor in
       // A grant may have arrived while the app was launching.
       let success: Bool
-      if preflight() { success = true } else { success = await reset() }
+      if preflight() {
+        success = true
+      } else {
+        success = await reset()
+        if success {
+          hasRequestedAccess = false
+          requestHistory?.removeObject(forKey: Self.requestKey)
+        }
+      }
       if success { store.set(version, forKey: key) }
       resetting = false
       preparingUpgrade = false
       refresh()
-      if guidePending {
-        guidePending = false
-        if !allowed { showHelp() }
+      if authorizationPending {
+        authorizationPending = false
+        if !allowed { _ = beginAuthorization() }
       }
     }
   }
@@ -118,9 +132,14 @@ final class ScreenAccess: ObservableObject {
 
     guard !requesting, !resetting else { return }
     refresh()
-    // Opening the pane on its own does not register this build in the TCC list.
-    // Request only after a user action, never during background cleanup.
-    if !allowed && !requestedThisSession && !deniedByCapture && askSystem() { return }
+    if !allowed && !hasRequestedAccess && !deniedByCapture {
+      _ = askSystem()
+      return
+    }
+    openSettingsPage()
+  }
+
+  private func openSettingsPage() {
     if !allowed { needsRestart = true }
     settings()
   }
@@ -133,30 +152,38 @@ final class ScreenAccess: ObservableObject {
       return
     }
     if preparingUpgrade {
-      guidePending = true
+      authorizationPending = true
       return
     }
     guard !resetting, !requesting else { return }
     refresh()
     guard !allowed else { return }
+    _ = beginAuthorization()
+  }
+
+  // The first request may present macOS's own Open Settings / Deny dialog.
+  // Its Bool is not a button choice. Never chain another dialog or deep link.
+  private func beginAuthorization() -> Bool {
+    if !hasRequestedAccess && !deniedByCapture { return askSystem() }
     showHelp()
+    return false
   }
 
   func canCapture() -> Bool {
     if preparingUpgrade {
-      guidePending = true
+      authorizationPending = true
       return false
     }
     guard !resetting, !requesting else { return false }
     refresh()
     // A fresh capture can verify a stale positive preflight after returning from Settings.
     if allowed || deniedByCapture { return true }
-    showHelp()
-    return false
+    return beginAuthorization()
   }
 
   func captureSucceeded() {
     upgraded = false
+    hasRequestedAccess = true
     deniedByCapture = false
     if !allowed { allowed = true }
     if needsRestart { needsRestart = false }
@@ -166,10 +193,11 @@ final class ScreenAccess: ObservableObject {
   }
 
   private func askSystem() -> Bool {
-    requestedThisSession = true
+    hasRequestedAccess = true
     requesting = true
     defer { requesting = false }
     deniedByCapture = false
+    requestHistory?.set(appVersion, forKey: Self.requestKey)
     _ = request()
     allowed = preflight()
     needsRestart = !allowed
@@ -193,7 +221,7 @@ final class ScreenAccess: ObservableObject {
     requesting = true
     let open = confirm(upgraded ? .update : .first)
     requesting = false
-    if open { openPermissions() }
+    if open { openSettingsPage() }
   }
 
   func confirmRepair() {
@@ -214,15 +242,10 @@ final class ScreenAccess: ObservableObject {
       resetting = false
       guard success else {
         refresh()
-        if confirm(.failure) { openPermissions() }
+        if confirm(.failure) { openSettingsPage() }
         return
       }
-      if askSystem() {
-        if !testing { notice("录屏权限已恢复，请重新截图") }
-      } else {
-        // A denied or pending request must not bring either settings window forward.
-        if !testing { notice("录屏权限尚未生效，请在系统设置中允许 Pointo 录屏") }
-      }
+      if askSystem() && !testing { notice("录屏权限已恢复，请重新截图") }
     }
   }
 }

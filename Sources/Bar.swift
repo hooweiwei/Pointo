@@ -187,11 +187,14 @@ struct Bar: View {
   }
   func tool(_ t: Tool, _ glyph: MainGlyph) -> some View {
     icon(
-      glyph.image, t == .select ? "选择 · 拖动边框节点裁剪，双击边框还原" : t.rawValue, prefs.keys[t.rawValue] ?? "",
+      glyph.image, t == .select ? "选择 · 拖动边框节点裁剪，双击边框还原"
+        : t == .picker ? "全屏取色" : t.rawValue, prefs.keys[t.rawValue] ?? "",
       grouped: glyph.grouped, active: editor.tool == t || (t == .number && editor.numbering)
     ) {
       if t == .number, editor.tool.supportsNumbering, NSEvent.modifierFlags.contains(.shift) {
         editor.toggleNumbering()
+      } else if t == .picker {
+        editor.action(t.rawValue)
       } else {
         editor.choose(t)
       }
