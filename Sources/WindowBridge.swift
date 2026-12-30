@@ -332,9 +332,8 @@ final class WindowBridge {
     case .draft(let sheet, let name, let source):
       RecentEdit.shared.accept(Draft(packet: packet, sheet: sheet, name: name, source: source))
     case .permissions: ScreenAccess.shared.openPermissions()
-    case .authorize:
-      NSApp.activate(ignoringOtherApps: true)
-      ScreenAccess.shared.authorize()
+    case .authorize: ScreenAccess.shared.authorize()
+    case .repair: ScreenAccess.shared.confirmRepair()
     case .restart:
       NSApp.activate(ignoringOtherApps: true)
       c.restartForPermission()

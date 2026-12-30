@@ -624,12 +624,15 @@ struct SettingsView: View {
         HStack {
           Button(access.resetting ? "授权中…" : "立即授权") { access.authorize() }
             .disabled(access.allowed)
-          Button("打开系统设置…") { access.openPermissions() }
+          Button(ScreenPermissionPrompt.openTitle) { access.openPermissions() }
         }.disabled(access.resetting)
       }
       if access.needsRestart && !access.resetting {
-        setting("已打开开关？", "若仍无法截图，请重启 Pointo 使授权生效。") {
-          Button("重启 Pointo…") { controller.restartForPermission() }
+        setting("已打开开关？", "请先重启 Pointo，仍无法截图时再重置权限。") {
+          HStack {
+            Button("重启 Pointo…") { controller.restartForPermission() }
+            Button("重置权限…") { access.confirmRepair() }
+          }
         }
       }
       switchRow("自动吸附窗口", "单击截取高亮窗口，拖动自由框选。按空格临时切换。", $p.snapWindows)

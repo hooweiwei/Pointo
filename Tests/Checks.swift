@@ -221,108 +221,107 @@ func runChecks() {
     check(delta <= 1, "halo alpha matches reference at \(width)x\(height), max delta \(delta)")
   }
   func checkScreenAccess() {
+    for scenario in [ScreenPermissionPrompt.first, .update] {
+      let alert = scenario.dialog
+      check(alert.buttons.map(\.title) == ["打开系统权限页", "取消"]
+        && alert.buttons.last?.keyEquivalent == "\u{1b}" && alert.accessoryView != nil
+        && alert.informativeText.contains("录屏与系统录音"), "native permission guide \(scenario)")
+      check(alert.messageText == (scenario == .first ? "授权屏幕录制权限" : "更新后请重新确认录屏权限"),
+        "specific permission title \(scenario)")
+    }
+    let repair = ScreenPermissionPrompt.repair.dialog
+    check(repair.buttons.first?.hasDestructiveAction == true
+      && repair.buttons.first?.keyEquivalent != "\r" && repair.accessoryView == nil,
+      "reset is separate and not the default action")
+    check(ScreenPermissionPrompt.failure.dialog.buttons.map(\.title) == ["打开系统权限页", "取消"],
+      "reset failure requires explicit navigation")
+    check(ScreenAccess.resetArguments == ["reset", "ScreenCapture", "com.weiwei.pointo"],
+      "reset targets only Pointo screen capture")
+
     var granted = false
-    var permitsReset = false
+    var accept = false
     var resetSucceeds = true
-    var authorize = false
+    var grantOnRequest = false
     var requests = 0
     var resets = 0
     var settings = 0
-    var prompts = 0
+    var prompts: [ScreenPermissionPrompt] = []
     let access = ScreenAccess(
       upgraded: true, preflight: { granted },
       request: {
         requests += 1
-        granted = authorize
+        granted = grantOnRequest
         return granted
       },
       reset: {
         resets += 1
         return resetSucceeds
       }, settings: { settings += 1 },
-      alert: { _, _, buttons in
-        prompts += 1
-        return buttons.first == "重新授权" && permitsReset ? 0 : 1
+      confirm: { prompt in
+        prompts.append(prompt)
+        return accept
       })
-    check(
-      ScreenAccess.resetArguments == ["reset", "ScreenCapture", "com.weiwei.pointo"],
-      "reset targets only Pointo screen capture")
-    check(
-      !access.canCapture() && prompts == 1 && requests == 0 && resets == 0,
-      "upgrade denial offers help without resetting")
+    check(!access.canCapture() && prompts == [.update] && requests == 0 && resets == 0
+      && settings == 0 && !access.needsRestart, "cancel upgrade guide does not change permissions")
+    access.confirmRepair()
+    check(prompts == [.update], "no repair before troubleshooting")
+    accept = true
     access.authorize()
-    check(!access.resetting && resets == 0 && prompts == 2, "cancel leaves authorization untouched")
-    permitsReset = true
-    access.authorize()
+    check(prompts == [.update, .update] && settings == 1 && resets == 0 && requests == 0
+      && access.needsRestart && controller.prefsWindow == nil, "upgrade opens only system permissions")
+    accept = false
+    access.confirmRepair()
+    check(prompts.last == .repair && !access.resetting && resets == 0, "cancel repair leaves grant untouched")
+    accept = true
+    access.confirmRepair()
     access.confirmRepair()
     check(access.resetting && !access.canCapture(), "block concurrent repairs and captures")
     pump()
-    check(
-      resets == 1 && requests == 1 && settings == 0 && access.needsRestart && !access.allowed
-        && controller.prefsWindow == nil,
-      "repair requests consent without automatically opening settings")
-    access.openPermissions()
-    check(settings == 1 && controller.prefsWindow == nil, "explicit settings opens only system permissions")
-    granted = true
-    access.refresh()
-    check(
-      access.allowed && !access.needsRestart && access.canCapture() && requests == 1,
-      "permission refresh after returning from System Settings")
+    check(resets == 1 && requests == 1 && settings == 1 && access.needsRestart && !access.allowed
+      && controller.prefsWindow == nil, "repair never automatically opens settings")
     resetSucceeds = false
     access.confirmRepair()
     pump()
-    check(
-      resets == 2 && requests == 1 && !access.resetting && access.allowed,
-      "failed reset preserves reported access")
+    check(resets == 2 && requests == 1 && !access.resetting && prompts.last == .failure
+      && settings == 2, "failed reset offers system page")
     resetSucceeds = true
-    authorize = true
+    grantOnRequest = true
     access.confirmRepair()
     pump()
-    check(
-      access.allowed && !access.needsRestart && requests == 2 && settings == 1,
+    check(access.allowed && !access.needsRestart && requests == 2 && settings == 2,
       "confirmed repair with immediate grant")
-    check(
-      !access.handleDenial(URLError(.timedOut)), "non-permission errors retain original diagnostics"
-    )
-    check(
-      access.handleDenial(NSError(domain: SCStreamErrorDomain, code: -3801)) && access.needsRestart,
-      "capture denial despite preflight offers repair")
+    access.confirmRepair()
+    check(!access.resetting && access.canCapture() && resets == 3,
+      "valid authorization bypasses guide and repair")
+    check(!access.handleDenial(URLError(.timedOut)), "non-permission errors retain original diagnostics")
+    accept = false
+    check(access.handleDenial(NSError(domain: SCStreamErrorDomain, code: -3801))
+      && access.needsRestart && prompts.last == .update, "capture denial despite positive preflight")
     access.refresh()
-    check(
-      !access.allowed && access.needsRestart && access.canCapture(),
+    check(!access.allowed && access.needsRestart && access.canCapture(),
       "stale preflight cannot hide denial but permits explicit retry")
     access.captureSucceeded()
     check(access.allowed && !access.needsRestart, "successful retry clears stale denial")
     granted = false
-    let fresh = ScreenAccess(
-      upgraded: false, preflight: { granted },
-      request: {
-        granted = true
-        return true
-      }, reset: { fatalError() }, settings: { fatalError() }, alert: { _, _, _ in fatalError() })
-    check(fresh.canCapture(), "first grant continues capture without reset")
+    check(!access.canCapture() && prompts.last == .first, "subsequent denial is not an upgrade")
 
-    var firstRequests = 0
+    prompts = []
+    settings = 0
     let first = ScreenAccess(
-      upgraded: false, preflight: { firstRequests > 0 },
-      request: { firstRequests += 1; return true },
-      reset: { fatalError() }, settings: { fatalError() }, alert: { _, _, _ in fatalError() })
+      upgraded: false, preflight: { granted },
+      request: { fatalError() }, reset: { fatalError() }, settings: { settings += 1 },
+      confirm: { prompts.append($0); return accept })
     check(first.statusText == "未授权，版本更新后需重新授权。", "ungranted status")
     first.authorize()
+    check(prompts == [.first] && settings == 0 && !first.needsRestart, "cancel first settings guide")
+    accept = true
+    check(!first.canCapture() && prompts == [.first, .first] && settings == 1
+      && first.needsRestart && controller.prefsWindow == nil, "first capture opens only system page")
+    granted = true
+    first.refresh()
     first.authorize()
-    check(firstRequests == 1 && first.allowed && first.statusText == "已授权。",
-      "first settings authorization requests once without resetting")
-
-    var promptChoices = [2, 0]
-    var updateRequests = 0
-    let updated = ScreenAccess(
-      upgraded: true, preflight: { false },
-      request: { updateRequests += 1; return false }, reset: { true },
-      settings: { fatalError() }, alert: { _, _, _ in promptChoices.removeFirst() })
-    check(!updated.canCapture(), "upgrade prompt starts reauthorization")
-    pump()
-    check(updateRequests == 1 && promptChoices.isEmpty && updated.needsRestart
-      && controller.prefsWindow == nil, "upgrade prompt never opens preferences")
+    check(first.allowed && first.statusText == "已授权。" && !first.needsRestart
+      && first.canCapture() && prompts.count == 2 && settings == 1, "return from settings refreshes access")
   }
   checkScreenAccess()
   let now = Date()

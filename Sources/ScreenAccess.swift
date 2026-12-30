@@ -14,7 +14,7 @@ final class ScreenAccess: ObservableObject {
   private let request: () -> Bool
   private let reset: () async -> Bool
   private let settings: () -> Void
-  private let alert: (String, String, [String]) -> Int
+  private let confirm: (ScreenPermissionPrompt) -> Bool
 
   init(
     upgraded: Bool = ScreenAccess.upgradedSinceGrant,
@@ -22,14 +22,14 @@ final class ScreenAccess: ObservableObject {
     request: @escaping () -> Bool = CGRequestScreenCaptureAccess,
     reset: @escaping () async -> Bool = ScreenAccess.resetRecord,
     settings: @escaping () -> Void = { openSettings("Privacy_ScreenCapture") },
-    alert: @escaping (String, String, [String]) -> Int = pointoAlert
+    confirm: @escaping (ScreenPermissionPrompt) -> Bool = { $0.present() }
   ) {
     self.upgraded = upgraded
     self.preflight = preflight
     self.request = request
     self.reset = reset
     self.settings = settings
-    self.alert = alert
+    self.confirm = confirm
   }
 
   private static var upgradedSinceGrant: Bool {
@@ -95,18 +95,14 @@ final class ScreenAccess: ObservableObject {
     guard !resetting, !requesting else { return }
     refresh()
     guard !allowed else { return }
-    if upgraded || deniedByCapture {
-      confirmRepair()
-    } else if !askSystem() {
-      showHelp()
-    }
+    showHelp()
   }
 
   func canCapture() -> Bool {
     guard !resetting, !requesting else { return false }
     refresh()
     // A fresh capture can verify a stale positive preflight after returning from Settings.
-    if allowed || deniedByCapture || (!upgraded && !needsRestart && askSystem()) { return true }
+    if allowed || deniedByCapture { return true }
     showHelp()
     return false
   }
@@ -144,35 +140,32 @@ final class ScreenAccess: ObservableObject {
   }
 
   private func showHelp() {
-    let choice = alert(
-      upgraded ? "更新后需要重新确认录屏权限" : "需要确认屏幕录制权限",
-      "请在系统设置中允许 Pointo 录屏。若开关已经打开，先退出并重新打开 Pointo。更新后仍反复提示时，可选择「重新授权」。",
-      ["打开系统设置", "稍后处理", "重新授权…"])
-    if choice == 0 { openPermissions() }
-    if choice == 2 { confirmRepair() }
+    guard !requesting, !resetting else { return }
+    requesting = true
+    let open = confirm(upgraded ? .update : .first)
+    requesting = false
+    if open { openPermissions() }
   }
 
   func confirmRepair() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.repair)
+      return
+    }
     guard !resetting, !requesting else { return }
-    guard
-      alert(
-        "重新授权屏幕录制？",
-        "这会清除当前用户对 Pointo 的录屏授权记录，包括已有的许可。其他应用和权限不受影响。请在 macOS 提示时重新允许。",
-        ["重新授权", "取消"]) == 0
-    else { return }
+    refresh()
+    guard needsRestart, !allowed else { return }
+    requesting = true
+    let approved = confirm(.repair)
+    requesting = false
+    guard approved else { return }
     resetting = true
     Task { @MainActor in
       let success = await reset()
       resetting = false
       guard success else {
         refresh()
-        if alert(
-          "未能重置录屏权限",
-          "请确认从「应用程序」启动 Pointo，并退出其他副本。在系统录屏设置中移除旧的 Pointo，再添加「应用程序」中的 Pointo。",
-          ["打开系统设置", "取消"]) == 0
-        {
-          openPermissions()
-        }
+        if confirm(.failure) { openPermissions() }
         return
       }
       if askSystem() {
