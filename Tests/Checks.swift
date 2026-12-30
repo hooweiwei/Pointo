@@ -825,27 +825,50 @@ func runChecks() {
   check(
     RGB("#FF494D").value("HSL") == "359° 100% 64%"
       && RGB("#000000").value("CMYK") == "0% 0% 0% 100%", "color conversion")
-  let systemSampler = e.showScreenSampler
-  var completeSample: ((NSColor?) -> Void)?
-  var sessions = 0
-  e.showScreenSampler = { sessions += 1; completeSample = $0 }
+  let secondScreen = CGRect(x: -1440, y: 100, width: 1440, height: 900)
+  check(DesktopPicker.tile(CGPoint(x: -1440, y: 999), in: secondScreen).origin == .zero
+    && DesktopPicker.tile(CGPoint(x: -1, y: 100), in: secondScreen).origin == CGPoint(x: 1408, y: 868),
+    "desktop picker clips tile on secondary display")
   e.choose(.arrow)
   e.action("取色")
+  let picker = e.desktopPicker
   e.action("取色")
-  check(sessions == 1 && e.tool == .picker, "single desktop sampler session")
-  completeSample?(nil)
-  check(e.tool == .arrow && e.sampled == nil, "cancel restores drawing tool")
+  check(picker != nil && picker === e.desktopPicker, "single desktop picker")
+  let center = e.window.convertToScreen(e.canvas.frame)
+  let inside = CGPoint(x: center.minX + 59.5 * e.scale, y: center.maxY - 50.5 * e.scale)
+  picker?.pick(inside, lock: false)
+  check(e.loupe?.isVisible == true, "original color preview")
+  let bar = e.paletteWindow.frame
+  let toolbarPoint = CGPoint(x: bar.midX, y: bar.midY)
+  picker?.pick(toolbarPoint, lock: false)
+  check(NSCursor.current == .arrow, "picker restores arrow over toolbar")
+  if ProcessInfo.processInfo.environment["POINTO_LOCAL_EVENTS_ONLY"] != "1" {
+    check(NSWindow.windowNumber(at: toolbarPoint, belowWindowWithWindowNumber: 0)
+      == e.paletteWindow.windowNumber, "desktop picker leaves toolbar clickable")
+  }
+  check(e.loupe?.isVisible == false && e.paletteWindow.level.rawValue > NSWindow.Level.screenSaver.rawValue,
+    "toolbar above picker with preview hidden")
+  picker?.cancel()
+  check(e.tool == .arrow && e.desktopPicker == nil, "cancel restores drawing tool")
   e.action("取色")
-  completeSample?(RGB("#4381FE").color)
-  check(e.sampled?.hex == "#4381FE" && e.pixels == nil, "desktop color independent of canvas")
+  e.desktopPicker?.pick(inside, lock: true)
+  check(e.sampled?.hex == pixel(e.output()!, 59, 50).hex && e.desktopPicker == nil,
+    "canvas locks original pixel with flipped coordinates and releases desktop picker")
   e.action("取色")
-  completeSample?(nil)
-  check(e.sampled?.hex == "#4381FE", "cancel preserves previous desktop color")
+  let outside = CGPoint(x: center.minX - 10, y: center.midY)
+  e.desktopPicker?.pick(outside, lock: false)
+  e.desktopPicker?.pick(outside, lock: true)
+  pump()
+  check(e.sampled?.hex == "#4381FE" && e.desktopPicker == nil, "desktop click supersedes hover")
+  let previousColor = e.sampled?.hex
   e.action("取色")
+  e.desktopPicker?.cancel()
+  check(e.sampled?.hex == previousColor, "cancel preserves previous color")
+  e.action("取色")
+  e.desktopPicker?.pick(outside, lock: true)
   e.choose(.rect)
-  completeSample?(.red)
-  check(e.tool == .rect && e.sampled == nil, "ignore stale desktop color")
-  e.showScreenSampler = systemSampler
+  pump()
+  check(e.sampled == nil && e.desktopPicker == nil && e.paletteWindow.level == .floating, "switch tools while picking")
   e.choose(.picker)
   e.sample(CGPoint(x: 125, y: 200), lock: true)
   check(e.sampled != nil, "picker")

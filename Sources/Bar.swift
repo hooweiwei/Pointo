@@ -140,6 +140,9 @@ struct Bar: View {
       .bottom, hasOptions ? 2 : 10
     )
     .preferredColorScheme(.dark).environment(\.colorScheme, .dark)
+    .onHover { inside in
+      if inside { editor.desktopPicker?.pause() }
+    }
     .onChange(of: pinned.count) { _, _ in
       DispatchQueue.main.async { [weak editor] in editor?.layout() }
     }

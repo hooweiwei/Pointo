@@ -35,7 +35,7 @@
 | --- | --- |
 | 把问题指出来 | 手绘、箭头、线条、矩形、圆角矩形、椭圆和文字。开启「联动编号」后，每次绘制都在起点自动编号。可指定起点、重新编号。 |
 | 调整标注 | 按 V 后拖动空白处移动窗口，按住 Shift 多选。双击编辑文字，拖动文本框左右节点调宽。删除、清空均可撤销。 |
-| 核对设计 | 荧光笔标重点，放大镜突出局部，标尺读出原图像素距离。点击取色工具或按 I，可在整个屏幕上取色，包括截图外的其他窗口。取色后切换 HEX、RGB、HSL、CMYK，点击数值即可拷贝。 |
+| 核对设计 | 荧光笔标重点，放大镜突出局部，标尺读出原图像素距离。点击取色工具或按 I，可在整个屏幕上取色，包括截图外的其他窗口。移入工具栏时光标恢复箭头，可直接切换工具。取色后切换 HEX、RGB、HSL、CMYK，点击数值即可拷贝。 |
 | 隐去内容 | 点「一键隐私遮挡」，在本机找出人脸、条码、邮箱和长号码，生成可编辑的实色遮挡。可能有遗漏，请核对图片和文件名。也可手动模糊或打马赛克。 |
 | 裁剪和导出 | 向内拖动手柄裁剪，向外拖动扩展画布。按 V 可选白色、黑色、透明或自定义扩展区颜色。双击边框恢复原图范围。拖出尺寸标签，即可把标注图存到 Finder。 |
 
@@ -76,10 +76,10 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.5.4（Build 22） | 备用下载 |
+| Mac 机型 | Pointo 1.5.5（Build 23） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.5.4/Pointo-1.5.4-macOS-arm64.dmg)（5.1 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.5.4/Pointo-1.5.4-macOS-arm64.zip)（2.3 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.5.4/Pointo-1.5.4-macOS-x86_64.dmg)（5.2 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.5.4/Pointo-1.5.4-macOS-x86_64.zip)（2.3 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.5.5/Pointo-1.5.5-macOS-arm64.dmg)（5.1 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.5.5/Pointo-1.5.5-macOS-arm64.zip)（2.3 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.5.5/Pointo-1.5.5-macOS-x86_64.dmg)（5.2 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.5.5/Pointo-1.5.5-macOS-x86_64.zip)（2.3 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -87,7 +87,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.5.4)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.5.5)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 

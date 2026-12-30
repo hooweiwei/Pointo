@@ -465,10 +465,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   var start: CGPoint = .zero, before: Sheet?, handleIndex: Int?
   var typing: InlineText?
   var sampled: RGB?, format = "HEX", pixels: CGImage?
-  private var samplingSession: UUID?
-  var showScreenSampler: (@escaping (NSColor?) -> Void) -> Void = {
-    NSColorSampler().show(selectionHandler: $0)
-  }
+  var desktopPicker: DesktopPicker?
   private var sampleRect = CGRect.zero
   var styles: [String: Style] = [:], ink = palette[0]
   var privacyTask: Task<Void, Never>?
@@ -745,7 +742,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   @objc func customChanged(_ panel: NSColorPanel) { apply { $0.color = RGB(panel.color).hex } }
   func choose(_ next: Tool) {
-    samplingSession = nil
+    desktopPicker?.stop()
     finishText(true)
     endDrag()
     if selection != nil { canvas.needsDisplay = true }
@@ -764,25 +761,14 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     refreshToolbar()
   }
   private func pickScreenColor() {
-    guard samplingSession == nil else { return }
+    guard desktopPicker == nil else { return }
     let previous = tool
     if tool != .picker { choose(.picker) }
     loupe?.orderOut(nil)
-    let session = UUID()
-    samplingSession = session
-    showScreenSampler { [weak self] color in
-      guard let self, self.samplingSession == session else { return }
-      self.samplingSession = nil
-      if let color {
-        self.sampled = RGB(color)
-        self.refreshToolbar()
-      } else if previous != .picker {
-        self.choose(previous)
-      }
-    }
+    desktopPicker = DesktopPicker(self, previous: previous)
+    desktopPicker?.start()
   }
   func sample(_ p: CGPoint, lock: Bool) {
-    guard samplingSession == nil else { return }
     let x = min(max(Int(canvasExtent.minX), Int(floor(p.x))), Int(canvasExtent.maxX) - 1)
     let y = min(max(Int(canvasExtent.minY), Int(floor(p.y))), Int(canvasExtent.maxY) - 1)
     if pixels == nil || !sampleRect.contains(CGPoint(x: x, y: y)) {
@@ -808,7 +794,11 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       refreshToolbar()
       return
     }
+    preview(rgb)
+  }
+  func preview(_ rgb: RGB) {
     let loupe = colorPreviewPanel()
+    loupe.level = desktopPicker == nil ? .floating : .screenSaver
     let view: NSHostingView<ColorPreview>
     if let current = loupe.contentView as? NSHostingView<ColorPreview> {
       view = current
@@ -819,6 +809,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
     let location = NSEvent.mouseLocation
     let size = view.fittingSize
+    let screenRect = NSScreen.screens.first { $0.frame.contains(location) }?.frame ?? self.screenRect
     loupe.setFrame(
       CGRect(
         x: min(screenRect.maxX - size.width, location.x + 15),
@@ -1087,6 +1078,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     mutate { sheet in for i in indices { sheet.marks.remove(at: i) } }
   }
   func action(_ n: String) {
+    if n != Tool.picker.rawValue { desktopPicker?.stop() }
     outline.finishCrop(cancel: false)
     finishText(true)
     endDrag()
@@ -1121,7 +1113,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
   }
   func handle(_ e: NSEvent) -> Bool {
-    if samplingSession != nil { return false }
+    if e.keyCode == 53, let desktopPicker {
+      desktopPicker.cancel()
+      return true
+    }
     if outline.cropping {
       if e.keyCode == 53 { outline.finishCrop(cancel: true) }
       return true
@@ -1260,6 +1255,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     default: return false
     }
   }
+  func windowDidResignKey(_ notification: Notification) { desktopPicker?.cancel() }
   func windowDidMove(_ notification: Notification) { layout() }
   func windowDidChangeScreen(_ notification: Notification) { layout() }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -1271,7 +1267,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     renderer.releaseCaches()
   }
   func close(restoreFocus: Bool = true) {
-    samplingSession = nil
+    desktopPicker?.stop()
     if NSColorPanel.sharedColorPanelExists {
       NSColorPanel.shared.setTarget(nil)
       NSColorPanel.shared.orderOut(nil)
