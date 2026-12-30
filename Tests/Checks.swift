@@ -238,6 +238,68 @@ func runChecks() {
     check(ScreenAccess.resetArguments == ["reset", "ScreenCapture", "com.weiwei.pointo"],
       "reset targets only Pointo screen capture")
 
+    let suite = "PointoUpgradeTests-" + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    var events = [String]()
+    var valid = false
+    var resetOK = true
+    func upgradedApp(_ upgraded: Bool = true) -> ScreenAccess {
+      ScreenAccess(upgraded: upgraded, preflight: { valid },
+        request: { events.append("request"); return false },
+        reset: { events.append("reset"); return resetOK },
+        settings: { events.append("settings") },
+        confirm: { events.append(String(describing: $0)); return true })
+    }
+    let newInstall = upgradedApp(false)
+    newInstall.prepareAfterUpdate(version: "1.5.3", store: store)
+    check(events.isEmpty && !newInstall.resetting, "fresh install skips background reset")
+    let upgrade = upgradedApp()
+    upgrade.prepareAfterUpdate(version: "1.5.3", store: store)
+    upgrade.prepareAfterUpdate(version: "1.5.3", store: store)
+    pump()
+    check(events == ["reset"] && !upgrade.resetting, "upgrade cleans once without prompts")
+    check(!upgrade.canCapture() && events == ["reset", "update", "request", "settings"],
+      "register new build before opening system permissions")
+    upgrade.openPermissions()
+    check(events.last == "settings" && events.count == 5, "no repeated system prompt in same session")
+    events = []
+    let restart = upgradedApp()
+    restart.prepareAfterUpdate(version: "1.5.3", store: store)
+    restart.prepareAfterUpdate(version: "1.5.2", store: store)
+    pump()
+    check(events.isEmpty, "restart and downgrade preserve permissions")
+    valid = true
+    let retained = upgradedApp()
+    retained.prepareAfterUpdate(version: "1.5.4", store: store)
+    check(retained.canCapture() && events.isEmpty, "valid grant survives upgrade")
+    valid = false
+    let revoked = upgradedApp()
+    revoked.prepareAfterUpdate(version: "1.5.4", store: store)
+    check(!revoked.resetting && events.isEmpty, "later revocation does not trigger upgrade reset")
+    let pending = upgradedApp()
+    pending.prepareAfterUpdate(version: "1.5.5", store: store)
+    check(!pending.canCapture() && events.isEmpty, "capture waits for cleanup")
+    pump()
+    check(events == ["reset", "update", "request", "settings"], "guide follows cleanup on early capture")
+    events = []
+    let delayed = upgradedApp()
+    delayed.prepareAfterUpdate(version: "1.5.6", store: store)
+    valid = true
+    pump()
+    check(delayed.allowed && events.isEmpty, "recheck permission before cleanup")
+    valid = false
+    resetOK = false
+    let failed = upgradedApp()
+    failed.prepareAfterUpdate(version: "1.5.7", store: store)
+    pump()
+    check(events == ["reset"] && !failed.resetting, "failed automatic reset stays quiet")
+    resetOK = true
+    let retry = upgradedApp()
+    retry.prepareAfterUpdate(version: "1.5.7", store: store)
+    pump()
+    check(events == ["reset", "reset"], "failed cleanup can retry on next launch")
+
     var granted = false
     var accept = false
     var resetSucceeds = true
@@ -267,7 +329,7 @@ func runChecks() {
     check(prompts == [.update], "no repair before troubleshooting")
     accept = true
     access.authorize()
-    check(prompts == [.update, .update] && settings == 1 && resets == 0 && requests == 0
+    check(prompts == [.update, .update] && settings == 1 && resets == 0 && requests == 1
       && access.needsRestart && controller.prefsWindow == nil, "upgrade opens only system permissions")
     accept = false
     access.confirmRepair()
@@ -277,18 +339,18 @@ func runChecks() {
     access.confirmRepair()
     check(access.resetting && !access.canCapture(), "block concurrent repairs and captures")
     pump()
-    check(resets == 1 && requests == 1 && settings == 1 && access.needsRestart && !access.allowed
+    check(resets == 1 && requests == 2 && settings == 1 && access.needsRestart && !access.allowed
       && controller.prefsWindow == nil, "repair never automatically opens settings")
     resetSucceeds = false
     access.confirmRepair()
     pump()
-    check(resets == 2 && requests == 1 && !access.resetting && prompts.last == .failure
+    check(resets == 2 && requests == 2 && !access.resetting && prompts.last == .failure
       && settings == 2, "failed reset offers system page")
     resetSucceeds = true
     grantOnRequest = true
     access.confirmRepair()
     pump()
-    check(access.allowed && !access.needsRestart && requests == 2 && settings == 2,
+    check(access.allowed && !access.needsRestart && requests == 3 && settings == 2,
       "confirmed repair with immediate grant")
     access.confirmRepair()
     check(!access.resetting && access.canCapture() && resets == 3,
@@ -307,16 +369,17 @@ func runChecks() {
 
     prompts = []
     settings = 0
+    var firstRequests = 0
     let first = ScreenAccess(
       upgraded: false, preflight: { granted },
-      request: { fatalError() }, reset: { fatalError() }, settings: { settings += 1 },
+      request: { firstRequests += 1; return false }, reset: { fatalError() }, settings: { settings += 1 },
       confirm: { prompts.append($0); return accept })
     check(first.statusText == "未授权，版本更新后需重新授权。", "ungranted status")
     first.authorize()
-    check(prompts == [.first] && settings == 0 && !first.needsRestart, "cancel first settings guide")
+    check(prompts == [.first] && firstRequests == 0 && settings == 0 && !first.needsRestart, "cancel first settings guide")
     accept = true
     check(!first.canCapture() && prompts == [.first, .first] && settings == 1
-      && first.needsRestart && controller.prefsWindow == nil, "first capture opens only system page")
+      && firstRequests == 1 && first.needsRestart && controller.prefsWindow == nil, "first capture registers before opening system page")
     granted = true
     first.refresh()
     first.authorize()

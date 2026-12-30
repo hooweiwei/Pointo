@@ -96,6 +96,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       WindowBridge.shared.connectChild()
     } else {
       cleanCache()
+      if StagedUpdate.supported(Bundle.main.bundleURL) {
+        ScreenAccess.shared.prepareAfterUpdate()
+      }
       UpdateChecker.shared.schedule()
       if !defaults.bool(forKey: "migrated") {
         if let old = defaults.persistentDomain(forName: "com.weiwei.macshotlite"),

@@ -10,6 +10,9 @@ final class ScreenAccess: ObservableObject {
   private var requesting = false
   private var deniedByCapture = false
   private var upgraded: Bool
+  private var preparingUpgrade = false
+  private var guidePending = false
+  private var requestedThisSession = false
   private let preflight: () -> Bool
   private let request: () -> Bool
   private let reset: () async -> Bool
@@ -33,10 +36,42 @@ final class ScreenAccess: ObservableObject {
   }
 
   private static var upgradedSinceGrant: Bool {
-    if let last = defaults.string(forKey: "captureGrantVersion") { return last != appVersion }
+    if let last = defaults.string(forKey: "captureGrantVersion") {
+      return last.compare(appVersion, options: .numeric) == .orderedAscending
+    }
     // Releases through 1.4.5 didn't track permission state. A saved region
     // indicates a previous successful capture, not a current authorization.
     return RepeatArea.last != nil
+  }
+
+  // Only an installed host with a previous successful capture is eligible.
+  // A failed preflight alone cannot distinguish an old signature from a first install.
+  func prepareAfterUpdate(version: String = appVersion, store: UserDefaults = defaults) {
+    let key = "captureUpgradeCheckedVersion"
+    guard upgraded, !resetting, !requesting, !WindowBridge.child else { return }
+    if let checked = store.string(forKey: key),
+      checked.compare(version, options: .numeric) != .orderedAscending { return }
+
+    refresh()
+    if allowed {
+      store.set(version, forKey: key)
+      return
+    }
+    preparingUpgrade = true
+    resetting = true
+    Task { @MainActor in
+      // A grant may have arrived while the app was launching.
+      let success: Bool
+      if preflight() { success = true } else { success = await reset() }
+      if success { store.set(version, forKey: key) }
+      resetting = false
+      preparingUpgrade = false
+      refresh()
+      if guidePending {
+        guidePending = false
+        if !allowed { showHelp() }
+      }
+    }
   }
 
   // Never reset other apps, other services, or another user's record.
@@ -81,6 +116,11 @@ final class ScreenAccess: ObservableObject {
       return
     }
 
+    guard !requesting, !resetting else { return }
+    refresh()
+    // Opening the pane on its own does not register this build in the TCC list.
+    // Request only after a user action, never during background cleanup.
+    if !allowed && !requestedThisSession && !deniedByCapture && askSystem() { return }
     if !allowed { needsRestart = true }
     settings()
   }
@@ -92,6 +132,10 @@ final class ScreenAccess: ObservableObject {
       WindowBridge.shared.post(.authorize)
       return
     }
+    if preparingUpgrade {
+      guidePending = true
+      return
+    }
     guard !resetting, !requesting else { return }
     refresh()
     guard !allowed else { return }
@@ -99,6 +143,10 @@ final class ScreenAccess: ObservableObject {
   }
 
   func canCapture() -> Bool {
+    if preparingUpgrade {
+      guidePending = true
+      return false
+    }
     guard !resetting, !requesting else { return false }
     refresh()
     // A fresh capture can verify a stale positive preflight after returning from Settings.
@@ -118,6 +166,7 @@ final class ScreenAccess: ObservableObject {
   }
 
   private func askSystem() -> Bool {
+    requestedThisSession = true
     requesting = true
     defer { requesting = false }
     deniedByCapture = false
