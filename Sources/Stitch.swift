@@ -252,8 +252,40 @@ final class ScrollStitch {
       to: CGRect(x: 0, y: goingUp ? trim : 0, width: width, height: height - trim))
   }
 
-  func thumbnail(maxWidth: Int = 96, maxHeight: Int = 96) -> CGImage? {
-    guard let original = image() else { return nil }
+  // Keep the viewport legible even when fitting the whole strip would make it a few pixels wide.
+  struct Preview {
+    let image: CGImage
+    let rows: Range<Int>
+  }
+
+  static func previewRows(
+    width: Int, height: Int, viewport: Int, upward: Bool,
+    back: Int, maxPreview: Int
+  ) -> Range<Int> {
+    let span = min(height, max(viewport, width * maxPreview / 240))
+    let top = upward ? back : height - viewport - back
+    let start = max(0, min(height - span, top - (span - viewport) / 2))
+    return start..<(start + span)
+  }
+
+  func preview(back: Int, maxHeight: Int) -> Preview? {
+    let rows = Self.previewRows(
+      width: width, height: height, viewport: previous.count / Self.columns,
+      upward: goingUp, back: back, maxPreview: maxHeight)
+    guard let image = thumbnail(maxWidth: 288, maxHeight: maxHeight, rows: rows) else { return nil }
+    return Preview(image: image, rows: rows)
+  }
+
+  func thumbnail(maxWidth: Int = 96, maxHeight: Int = 96, rows: Range<Int>? = nil) -> CGImage? {
+    guard var original = image() else { return nil }
+    if let rows, rows.count < height {
+      guard
+        let crop = original.cropping(
+          to: CGRect(x: 0, y: rows.lowerBound, width: width, height: rows.count))
+      else { return nil }
+      original = crop
+    }
+    let height = original.height
     let scale = min(CGFloat(maxWidth) / CGFloat(width), CGFloat(maxHeight) / CGFloat(height))
     let w = max(1, Int(CGFloat(width) * scale))
     let h = max(1, Int(CGFloat(height) * scale))

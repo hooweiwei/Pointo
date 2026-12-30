@@ -24,25 +24,6 @@ func activeScreen() -> NSScreen {
   if buttons.count > 1 { a.buttons[1].keyEquivalent = "\u{1b}" }
   return a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
 }
-func notice(_ text: String) {
-  let host = NSHostingView(
-    rootView: Text(text).foregroundColor(.white).padding(10).background(Color.black.opacity(0.86))
-      .cornerRadius(10))
-  let size = host.fittingSize
-  let r = activeScreen().visibleFrame
-  let w = NSPanel(
-    contentRect: CGRect(
-      x: r.midX - size.width / 2, y: r.maxY - 70, width: size.width, height: size.height),
-    styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-  w.isOpaque = false
-  w.backgroundColor = .clear
-  w.isReleasedWhenClosed = false
-  w.ignoresMouseEvents = true
-  w.level = .popUpMenu
-  w.contentView = host
-  w.orderFrontRegardless()
-  DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { w.orderOut(nil) }
-}
 private extension NSMenuItem {
   func setStatusSymbol(_ name: String) {
     image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
@@ -88,6 +69,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     pressure.setEventHandler { [weak self] in self?.releaseDisposableCaches() }
     memoryPressure = pressure
     pressure.activate()
+    NotificationCenter.default.addObserver(
+      forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main
+    ) { _ in
+      let prefs = Preferences.shared
+      if prefs.theme.followsSystem {
+        prefs.objectWillChange.send()
+        prefs.refreshTheme()
+      }
+    }
     NSApp.setActivationPolicy(.accessory)
     #if WINDOW_SMOKE
       windowSmoke()

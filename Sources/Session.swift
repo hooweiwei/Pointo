@@ -69,7 +69,7 @@ final class RecentEdit {
     clear()
     guard Preferences.shared.allowRecovery else { return }
     do { draft = try existing ?? Draft(editor) } catch {
-      notice("已输出，但无法暂存原图")
+      notice("已输出，但无法暂存原图", .warning, on: editor)
       return
     }
     guard let draft else { return }
@@ -168,10 +168,7 @@ final class ExportBadge: NSTextField, NSDraggingSource {
     if !success, let staged {
       try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
     }
-    if success, let owner, let exported, owner.sheet == exported {
-      owner.saved = exported
-      RecentEdit.shared.remember(owner)
-    }
+    if success, let exported { owner?.completedExport(exported, dragged: true) }
     exported = nil
     staged = nil
   }

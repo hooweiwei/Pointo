@@ -517,6 +517,64 @@ func runChecks() {
     let thumb = tracking.thumbnail(maxWidth: 288, maxHeight: 600)!
     check(thumb.height == 600 && thumb.width == 202, "sidebar preview preserves aspect")
   }
+  for up in [false, true] {
+    let frames = (up ? [400, 300, 200, 100, 0] : [0, 100, 200, 300, 400]).map {
+      page.cropping(to: CGRect(x: 0, y: $0, width: 128, height: 200))!
+    }
+    let session = ScrollSession()
+    let controls = try! session.simulate(frames, upward: up)
+    controls.setFrameSize(controls.fittingSize)
+    capture(controls, "scroll-lost")
+    let end = up ? 0..<256 : 344..<600
+    check(session.preview?.rows == end && session.preview?.image.width == 240,
+      "long preview follows frontier up=\(up)")
+    session.beginManual()
+    session.adjust(200)
+    pump()
+    capture(controls, "scroll-manual")
+    check(session.manual && session.trim == 200 && session.preview?.rows == 172..<428,
+      "manual cut follows preview when tracking is lost")
+    session.endManual(apply: false)
+    check(!session.manual && session.trim == 0 && session.preview?.rows == end,
+      "return restores frontier")
+    session.beginManual()
+    session.adjust(10000)
+    session.endManual(apply: true)
+    check(session.trim == 400 && !session.manual, "manual cut preserves first viewport")
+    session.toggleTrim()
+    check(session.trim == 0 && session.preview?.rows == end, "undo manual cut")
+    let strip = ScrollStitch()
+    for frame in frames { _ = try! strip.append(frame, upward: up) }
+    let local = strip.preview(back: 200, maxHeight: 256)!
+    let expected = page.cropping(to: CGRect(x: 0, y: 200, width: 128, height: 200))!
+    check(local.rows == 200..<400 && local.image.width == 163, "narrow preview keeps entire viewport")
+    let cut = strip.output(trim: 200)!
+    check(png(cut.cropping(to: CGRect(x: 0, y: up ? 0 : 200, width: 128, height: 200))!) == png(expected),
+      "manual trim keeps correct boundary pixels")
+  }
+  // Render a real AppKit clip view at successive scroll positions without posting system events.
+  let scrollView = NSScrollView(frame: CGRect(x: 0, y: 0, width: 128, height: 200))
+  scrollView.drawsBackground = false
+  let document = NSImageView(frame: CGRect(x: 0, y: 0, width: 128, height: 600))
+  document.image = NSImage(cgImage: page, size: document.frame.size)
+  scrollView.documentView = document
+  let clip = scrollView.contentView
+  let native = ScrollStitch()
+  for pos in [400, 300, 200, 100, 0] {
+    clip.scroll(to: CGPoint(x: 0, y: pos))
+    scrollView.reflectScrolledClipView(clip)
+    let rep = clip.bitmapImageRepForCachingDisplay(in: clip.bounds)!
+    clip.cacheDisplay(in: clip.bounds, to: rep)
+    let result = try! native.append(rep.cgImage!, track: true)
+    check(result == .added, "native scroll view position " + String(pos))
+  }
+  check(native.height == native.width * 600 / 128, "AppKit clip view has no missing or duplicated rows")
+  var slow = ScrollPacer()
+  check(slow.observe(.still, at: 0) == .advance && slow.observe(.added, at: 0.5) == .wait
+    && slow.factor < 1 && slow.observe(.still, at: 0.7) == .wait
+    && slow.observe(.still, at: 0.9) == .advance, "slow pages reduce distance and extend settling")
+  for _ in 0..<10 { _ = slow.observe(.mismatch, at: 1) }
+  check(slow.factor == 0.45 && slow.observe(.still, at: 1.2) == .wait, "bounded adaptive wheel step")
   var pace = ScrollPacer()
   check(
     pace.observe(.added, at: 0) == .wait && pace.observe(.still, at: 0.1) == .wait
@@ -606,6 +664,56 @@ func runChecks() {
   sample.choose(.select)
   pump()
   let oldFrame = sample.window.frame
+  let preferences = Preferences.shared
+  check(preferences.closeAfterSave && preferences.closeAfterDrag, "close defaults enabled")
+  check(InterfaceTheme.presets.count == 8 && preferences.theme.name == "雾蓝", "default theme")
+  let oldInk = sample.ink
+  let clean = png(sample.output()!)
+  for (_, hex) in InterfaceTheme.presets {
+    preferences.theme.hex = hex
+    check(RGB(ScreenshotOutline.color).hex == hex && InterfaceTheme.load().hex == hex, "theme " + hex)
+  }
+  preferences.theme.hex = "#8E72C7"
+  sample.choose(.arrow)
+  pump()
+  check(preferences.theme.hex == "#8E72C7", "theme retained on tool switch")
+  let toolbar = sample.paletteWindow.contentView!
+  capture(toolbar, "theme-bar")
+  if let bitmap = toolbar.bitmapImageRepForCachingDisplay(in: toolbar.bounds) {
+    toolbar.cacheDisplay(in: toolbar.bounds, to: bitmap)
+    var purple = 0
+    for y in stride(from: 0, to: bitmap.pixelsHigh, by: 5) {
+      for x in stride(from: 0, to: bitmap.pixelsWide, by: 5) {
+        guard let color = bitmap.colorAt(x: x, y: y) else { continue }
+        let rgb = RGB(color)
+        // P3 and calibrated display captures vary. Lavender has blue > red > green.
+        if rgb.b > rgb.r + 25 && rgb.r > rgb.g + 12 { purple += 1 }
+      }
+    }
+    check(purple > 25, "open toolbar renders selected theme")
+  }
+  check(oldInk == sample.ink && clean == png(sample.output()!), "theme leaves drawing and export untouched")
+  preferences.theme.hex = "#112233"
+  check(preferences.theme.name == "自定义" && InterfaceTheme.load().hex == "#112233", "custom theme persists")
+  preferences.theme.followsSystem = true
+  check(ScreenshotOutline.color == NSColor.controlAccentColor, "system accent mode")
+  preferences.theme = InterfaceTheme()
+  sample.choose(.select)
+  let hud = Notice.shared.panel
+  notice("已拷贝图片", .success, on: sample)
+  pump()
+  let anchor = sample.window.convertToScreen(sample.canvas.frame)
+  check(hud.isVisible && hud.ignoresMouseEvents && !hud.isKeyWindow
+    && abs(hud.frame.midX-anchor.midX) <= 1 && abs(hud.frame.midY-anchor.midY) <= 1, "HUD centered and noninteractive")
+  capture(hud.contentView!, "hud-success")
+  let smallBounds = CGRect(x: -400, y: 200, width: 45, height: 24)
+  let leftDisplay = CGRect(x: -960, y: 0, width: 960, height: 640)
+  let tinyNotice = Notice.frame(size: hud.frame.size, anchor: smallBounds, screen: leftDisplay)
+  check(leftDisplay.contains(tinyNotice) && !tinyNotice.intersects(smallBounds), "HUD avoids tiny image on second display")
+  notice("未识别到文字", .warning, on: sample)
+  pump()
+  check(hud === Notice.shared.panel, "HUD reused")
+  capture(hud.contentView!, "hud-warning")
   sample.captureArea = RepeatArea(display: "test", size: CGSize(width: 1600, height: 900),
     scale: 1, rect: CGRect(x: 100, y: 100, width: 960, height: 520))
   sample.layout()
@@ -655,6 +763,7 @@ func runChecks() {
     abs(sample.window.frame.minX - oldFrame.minX - 20) < 1 && !sample.dirty
       && !sample.paletteWindow.frame.intersects(sample.window.frame),
     "move editor without editing or covering image")
+  check(abs(hud.frame.midX - sample.window.frame.midX) <= 1, "HUD follows moving editor")
   sample.setCrop(CGRect(x: 100, y: 40, width: 800, height: 400))
   sample.applyPrivacy([
     CGRect(x: 10, y: 20, width: 40, height: 50), CGRect(x: 100, y: 200, width: 160, height: 55),
@@ -2065,6 +2174,32 @@ func runChecks() {
     controller.editor?.sheet == p1.sheet && controller.pins.isEmpty,
     "pin opens editable annotations")
   controller.editor?.close(restoreFocus: false)
+  let saving = Editor(original)
+  controller.editor = saving
+  saving.show()
+  pref.closeAfterSave = false
+  saving.completedExport(saving.sheet, dragged: false)
+  check(controller.editor === saving && saving.window.isVisible, "save can keep editor open")
+  pref.closeAfterSave = true
+  let stale = saving.sheet
+  saving.setCrop(CGRect(x: 1, y: 1, width: 280, height: 180))
+  saving.completedExport(stale, dragged: false)
+  check(saving.dirty && saving.window.isVisible, "new edits survive a stale save")
+  saving.completedExport(saving.sheet, dragged: false)
+  check(controller.editor == nil && !saving.window.isVisible && hud.isVisible, "save closes with HUD still visible")
+  let dragging = Editor(original)
+  controller.editor = dragging
+  dragging.show()
+  let handle = dragging.dimensions.contentView as! ExportBadge
+  for shouldClose in [false, true] {
+    pref.closeAfterDrag = shouldClose
+    let file = try! handle.prepare()
+    handle.complete(success: true)
+    check(dragging.window.isVisible != shouldClose && FileManager.default.fileExists(atPath:file.path),
+      "successful drag preserves file and respects close setting " + String(shouldClose))
+    try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+  }
+  check(controller.editor == nil, "drag closes active editor")
   let editors = NSHashTable<Editor>.weakObjects()
   let screen = activeScreen().visibleFrame
   let small = original.cropping(to: CGRect(x: 0, y: 0, width: 54, height: 48))!

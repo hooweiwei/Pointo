@@ -6,11 +6,21 @@ struct ScrollPacer {
   enum Decision { case wait, advance, pause }
   var sentAt: TimeInterval?
   var settledAfter: TimeInterval = 0
-  mutating func observe(_ step: ScrollStitch.Step, at now: TimeInterval) -> Decision {
+  private(set) var factor: CGFloat = 1
+  mutating func observe(
+    _ step: ScrollStitch.Step, at now: TimeInterval, processing: TimeInterval = 0
+  ) -> Decision {
     switch step {
     case .added:
+      // Measure the page's response to the wheel as well as our own processing.
+      let slow = processing > 0.08 || sentAt.map { now - $0 > 0.35 } == true
+      if slow {
+        factor = max(0.45, factor * 0.7)
+      } else if sentAt != nil && processing < 0.035 {
+        factor = min(1.35, factor + 0.05)
+      }
       sentAt = nil
-      settledAfter = now + 0.12
+      settledAfter = now + (slow ? 0.3 : 0.12)
     case .still:
       if let sentAt { return now - sentAt >= 1.25 ? .pause : .wait }
       if now >= settledAfter {
@@ -18,7 +28,9 @@ struct ScrollPacer {
         return .advance
       }
     case .limit: return .pause
-    case .mismatch: settledAfter = now + 0.15
+    case .mismatch:
+      factor = max(0.45, factor * 0.7)
+      settledAfter = now + 0.15
     }
     return .wait
   }

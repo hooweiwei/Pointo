@@ -133,8 +133,8 @@ final class DesktopPicker {
           }
         } catch {
           guard !Task.isCancelled, readingDesktop else { return }
+          notice("当前仅可在画布内取色，请检查录屏权限", .warning, on: self.editor)
           stop()
-          notice("当前仅可在画布内取色，请检查录屏权限")
           return
         }
       }

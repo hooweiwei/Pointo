@@ -25,6 +25,7 @@ struct ScrollCost {
     }
     var history = [CGImage]()
     var preview: CGImage?
+    var times = [Double]()
     var elapsed = 0.0
     for index in 0..<count {
       try autoreleasepool {
@@ -43,7 +44,7 @@ struct ScrollCost {
         let result = try stitch.append(image, upward: up, track: mode == "live")
         precondition(result == .added && stitch.height == h + index * step)
         switch mode {
-        case "live": preview = stitch.thumbnail(maxWidth: 288, maxHeight: 1440)
+        case "live": preview = stitch.preview(back: 0, maxHeight: 1440)?.image
         case "base": preview = stitch.thumbnail()
         case "panel", "history":
           let scale = min(288.0 / Double(w), 1440.0 / Double(stitch.height))
@@ -59,7 +60,8 @@ struct ScrollCost {
           }
         default: fatalError("unknown mode")
         }
-        elapsed += CACurrentMediaTime() - start
+        times.append(CACurrentMediaTime() - start)
+        elapsed += times.last!
         precondition(preview != nil)
       }
     }
@@ -74,7 +76,8 @@ struct ScrollCost {
     print(
       mode, up ? "up" : "down", history.count,
       String(
-        format: "%.2f %.2f", 1000 * elapsed / Double(count),
+        format: "%.2f %.2f %.2f", 1000 * elapsed / Double(count),
+        1000 * times.sorted()[Int(ceil(0.95 * Double(count))) - 1],
         Double(info.ledger_phys_footprint_peak) / 1_048_576))
   }
 }

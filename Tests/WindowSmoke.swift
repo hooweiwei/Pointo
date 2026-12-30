@@ -40,6 +40,9 @@ func windowSmoke() {
         if uiPhase == 0, let win = c.prefsWindow {
           c.prefs.allowRecovery = true
           c.prefs.snapWindows = false
+          c.prefs.theme.hex = "#479B78"
+          c.prefs.closeAfterDrag = false
+          c.prefs.closeAfterSave = false
           win.close()
           uiPhase = 1
         } else if uiPhase == 1, let e = c.editor {
@@ -69,7 +72,8 @@ func windowSmoke() {
         print(single ? "single" : "split", "host", getpid(), footprint())
         c.settings(.general)
         phase = 1
-      case 1 where c.prefs.allowRecovery && !c.prefs.snapWindows:
+      case 1 where c.prefs.allowRecovery && !c.prefs.snapWindows
+        && c.prefs.theme.hex == "#479B78" && !c.prefs.closeAfterSave && !c.prefs.closeAfterDrag:
         if cycles == 0 { childPID = b.pid }
         if !single { precondition(childPID != nil && b.pid == childPID) }
         let ctx = CGContext(

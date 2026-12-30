@@ -84,14 +84,14 @@ extension Editor {
       self.refresh()
       guard self.sheet == snapshot, self.before == nil, self.typing == nil, !self.outline.cropping
       else {
-        notice("图片已修改，请重新识别")
+        notice("图片已修改，请重新识别", .warning, on: self)
         return
       }
       switch result {
       case .success(let boxes):
         self.applyPrivacy(boxes)
-        notice(boxes.isEmpty ? "未发现可识别的隐私信息，请人工核对" : "已遮挡 \(boxes.count) 处 · 请检查遗漏，⌘Z 撤销")
-      case .failure(let error): notice("隐私识别失败 · " + error.localizedDescription)
+        notice(boxes.isEmpty ? "未发现可识别的隐私信息，请人工核对" : "已遮挡 \(boxes.count) 处 · 请检查遗漏，⌘Z 撤销", boxes.isEmpty ? .warning : .info, on: self)
+      case .failure(let error): notice("隐私识别失败 · " + error.localizedDescription, .warning, on: self)
       }
     }
     refresh()

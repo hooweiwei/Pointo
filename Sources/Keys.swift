@@ -56,6 +56,26 @@ final class Preferences: ObservableObject {
     }
     return keys
   }()
+  @Published var closeAfterSave = !defaults.bool(forKey: "keepAfterSave") {
+    didSet { defaults.set(!closeAfterSave, forKey: "keepAfterSave") }
+  }
+  @Published var closeAfterDrag = !defaults.bool(forKey: "keepAfterDrag") {
+    didSet { defaults.set(!closeAfterDrag, forKey: "keepAfterDrag") }
+  }
+  @Published var theme = InterfaceTheme.load() {
+    didSet {
+      guard oldValue != theme else { return }
+      defaults.set(try? JSONEncoder().encode(theme), forKey: "interfaceTheme")
+      refreshTheme()
+    }
+  }
+  func refreshTheme() {
+    controller.editor?.outline.needsDisplay = true
+    controller.editor?.canvas.needsDisplay = true
+    controller.editor?.typing?.needsDisplay = true
+    controller.selector?.view.needsDisplay = true
+    controller.scrolling?.refreshTheme()
+  }
   @Published var allowRecovery = defaults.bool(forKey: "allowRecovery") {
     didSet {
       defaults.set(allowRecovery, forKey: "allowRecovery")
@@ -103,6 +123,10 @@ final class Preferences: ObservableObject {
   private let signature: OSType = 0x504F_494E
   func refreshHost() {
     defaults.synchronize()
+    let savedTheme = InterfaceTheme.load()
+    if theme != savedTheme { theme = savedTheme }
+    if closeAfterSave == defaults.bool(forKey: "keepAfterSave") { closeAfterSave.toggle() }
+    if closeAfterDrag == defaults.bool(forKey: "keepAfterDrag") { closeAfterDrag.toggle() }
     if allowRecovery != defaults.bool(forKey: "allowRecovery") { allowRecovery.toggle() }
     let current = Naming.load(from: defaults)
     if naming != current { naming = current }

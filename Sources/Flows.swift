@@ -134,7 +134,7 @@ final class Flows: ObservableObject {
   }
   func run(_ item: Flow, _ editor: Editor) {
     guard running == nil else {
-      notice("已有快捷指令正在运行")
+      notice("已有快捷指令正在运行", .warning, on: editor)
       return
     }
     if listed && !available.contains(where: { $0.id == item.id }) {
@@ -150,18 +150,18 @@ final class Flows: ObservableObject {
     guard let cg = editor.output() else { return }
     let fileName = editor.name
     running = item.id
-    notice("正在运行 \(item.name)…")
-    DispatchQueue.global(qos: .userInitiated).async {
+    notice("正在运行 \(item.name)…", on: editor)
+    DispatchQueue.global(qos: .userInitiated).async { [weak editor] in
       let result = Result { () throws -> Void in
         guard let data = png(cg) else { throw Failure("无法编码图片") }
         let file = try stage(data, fileName, folder: "Runs")
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         _ = try Self.command(["run", item.id, "-i", file.path])
       }
-      DispatchQueue.main.async {
+      DispatchQueue.main.async { [weak editor] in
         self.running = nil
         switch result {
-        case .success: notice("已完成 \(item.name)")
+        case .success: notice("已完成 \(item.name)", .success, on: editor)
         case .failure(let e): pointoAlert("指令执行失败", e.localizedDescription)
         }
       }

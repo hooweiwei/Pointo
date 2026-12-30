@@ -71,7 +71,19 @@ enum SecondaryGlyph: String, CaseIterable {
 
 private let toolbarInk = Color(red: 245 / 255, green: 246 / 255, blue: 248 / 255)
 
+private struct ToolbarThemeKey: EnvironmentKey {
+  static let defaultValue = InterfaceTheme()
+}
+
+private extension EnvironmentValues {
+  var toolbarTheme: InterfaceTheme {
+    get { self[ToolbarThemeKey.self] }
+    set { self[ToolbarThemeKey.self] = newValue }
+  }
+}
+
 private struct ToolbarButtonStyle: ButtonStyle {
+  @Environment(\.toolbarTheme) private var theme
   let active: Bool
   @Environment(\.isEnabled) private var enabled
   @State private var hovered = false
@@ -83,11 +95,11 @@ private struct ToolbarButtonStyle: ButtonStyle {
       .background(
         RoundedRectangle(cornerRadius: 9, style: .circular).fill(
           active
-            ? Color(red: 119 / 255, green: 145 / 255, blue: 165 / 255)
+            ? theme.tint
             : toolbarInk.opacity(
               enabled && configuration.isPressed ? 0.24 : enabled && hovered ? 0.10 : 0))
       )
-      .foregroundStyle(toolbarInk)
+      .foregroundStyle(active ? theme.foreground : toolbarInk)
       .opacity(enabled ? 1 : 0.32)
       .onHover { hovered = $0 }
   }
@@ -135,6 +147,7 @@ struct Bar: View {
         row(shadow: false) { options.foregroundStyle(.white) }
       }
     }
+    .environment(\.toolbarTheme, prefs.theme)
     // Leave transparent space inside the borderless panel for the main row shadow.
     .padding(.horizontal, 26).padding(.top, AnnotationLayout.topPadding).padding(
       .bottom, hasOptions ? 2 : 10
@@ -269,7 +282,7 @@ struct Bar: View {
       } label: {
         dot(rgb.hex, false)
       }.buttonStyle(.plain).help("用作绘制色")
-      chip(rgb.value(editor.format)) { copyString(rgb.value(editor.format)) }.help("点击复制色值")
+      chip(rgb.value(editor.format)) { copyString(rgb.value(editor.format), on: editor) }.help("点击复制色值")
       ForEach(["HEX", "RGB", "HSL", "CMYK"], id: \.self) { f in
         divider
         chip(f, editor.format == f) {
@@ -447,12 +460,13 @@ struct Bar: View {
   }
 }
 struct Pill: ButtonStyle {
+  @Environment(\.toolbarTheme) private var theme
   let active: Bool
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label.background(
+    configuration.label.foregroundStyle(active ? theme.foreground : .white).background(
       RoundedRectangle(cornerRadius: 6).fill(
         active
-          ? Color(nsColor: ScreenshotOutline.color)
+          ? theme.tint
           : Color.white.opacity(configuration.isPressed ? 0.24 : 0.001)))
   }
 }

@@ -85,7 +85,7 @@ extension Editor {
     else { return }
     let crop = cropRect.intersection(renderer.bounds)
     guard !scroll || !crop.isEmpty else {
-      notice("请先选择原图区域")
+      notice("请先选择原图区域", .warning, on: self)
       return
     }
     let target = scroll ? area.cropped(crop, pixels: renderer.bounds.size) : area
@@ -162,6 +162,6 @@ extension AppController {
       return
     }
     resumeCapture(id)
-    notice("显示器或缩放已改变，请重新框选")
+    notice("显示器或缩放已改变，请重新框选", .warning, on: editor)
   }
 }

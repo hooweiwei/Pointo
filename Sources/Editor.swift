@@ -22,7 +22,7 @@ final class InlineText: NSTextView {
   }
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
-    NSColor.controlAccentColor.setFill()
+    ScreenshotOutline.color.setFill()
     NSBezierPath(
       roundedRect: CGRect(x: bounds.maxX - 4, y: bounds.midY - 6, width: 3, height: 12),
       xRadius: 1.5, yRadius: 1.5
@@ -60,7 +60,7 @@ final class InlineText: NSTextView {
 // Keep the screenshot chrome in screen points and out of the image renderer.
 final class ScreenshotOutline: NSView {
   static let margin: CGFloat = 6
-  static let color = RGB("#7791A5").color
+  static var color: NSColor { Preferences.shared.theme.color }
   weak var owner: Editor?
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -193,9 +193,7 @@ final class ScreenshotOutline: NSView {
       shade.fillColor = NSColor.black.withAlphaComponent(0.55).cgColor
       shade.fillRule = .evenOdd
       layer.addSublayer(shade)
-      frames[0].borderColor = RGB("#7791A5").color.withAlphaComponent(0.16).cgColor
       frames[0].borderWidth = 3.2
-      frames[1].borderColor = RGB("#B4CDDD").color.withAlphaComponent(0.94).cgColor
       frames[1].borderWidth = 1
       for frame in frames { layer.addSublayer(frame) }
       for (i, grip) in grips.enumerated() {
@@ -204,11 +202,14 @@ final class ScreenshotOutline: NSView {
         grip.bounds.size = CGSize(width: side ? 4 : 8, height: middle && !side ? 4 : 8)
         grip.cornerRadius = middle ? 2 : 4
         grip.backgroundColor = RGB(middle ? "#EAF2F7" : "#F7FAFC").color.cgColor
-        grip.borderColor = RGB("#91AFC3").color.cgColor
         grip.borderWidth = 1
         layer.addSublayer(grip)
       }
     }
+    let tint = Self.color
+    frames[0].borderColor = tint.withAlphaComponent(0.16).cgColor
+    frames[1].borderColor = tint.withAlphaComponent(0.94).cgColor
+    for grip in grips { grip.borderColor = tint.cgColor }
     if owner?.sheet.crop != nil {
       let image = bounds.insetBy(dx: Self.margin, dy: Self.margin)
       let path = CGMutablePath()
@@ -663,6 +664,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       window.setFrameOrigin(placement.frame.origin)
     }
     let frame = window.frame
+    Notice.shared.follow(self)
     let image = window.convertToScreen(canvas.frame)
     let halo = image.insetBy(dx: -AnnotationGlow.reach, dy: -AnnotationGlow.reach)
     if glow.frame != halo { glow.setFrame(halo, display: true) }
@@ -792,7 +794,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       let rgb = sampleRGB(bitmap, x: x - Int(sampleRect.minX), y: y - Int(sampleRect.minY))
     else {
       loupe?.orderOut(nil)
-      if lock { notice("该像素透明") }
+      if lock { notice("该像素透明", .warning, on: self) }
       return
     }
     if lock {
@@ -874,7 +876,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     if tool == .number {
       mark.number = sheet.next
       if sheet.marks.contains(where: { $0.tool == .number && $0.number == mark.number }) {
-        notice("已有编号 \(mark.number)")
+        notice("已有编号 \(mark.number)", on: self)
       }
       mutate { $0.addNumber(mark) }
       return
@@ -1098,7 +1100,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     case "清除所有标记":
       selection = nil
       mutate { $0 = Sheet(crop: $0.crop, marginFill: $0.marginFill) }
-      notice("已清除所有标记 · ⌘Z 撤销")
+      notice("已清除所有标记 · ⌘Z 撤销", on: self)
     case "关闭": if confirm() { close() }
     case "拷贝并关闭": copy(true)
     case "拷贝图片": copy(false)
@@ -1106,7 +1108,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     case "固定":
       if let image = output() {
         let draft = try? Draft(self)
-        if draft == nil { notice("原图暂存失败，贴图只能继续添加标注") }
+        if draft == nil { notice("原图暂存失败，贴图只能继续添加标注", .warning, on: self) }
         controller.pins.append(Pin(image, name, draft: draft))
         RecentEdit.shared.remember(self, existing: draft)
         close()
@@ -1213,7 +1215,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   func output() -> CGImage? {
     guard privacyTask == nil else {
-      notice("正在识别隐私，请等待识别完成或取消识别")
+      notice("正在识别隐私，请等待识别完成或取消识别", on: self)
       return nil
     }
     outline.finishCrop(cancel: false)
@@ -1244,14 +1246,23 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     guard let cg = output(), deliver(cg, name, pasteboard: board) else { return }
     saved = sheet
     RecentEdit.shared.remember(self)
-    if done { close() } else { notice("已拷贝图片") }
+    if done { close() } else { notice("已拷贝图片", .success, on: self) }
   }
   func save() {
     guard let cg = output() else { return }
     let current = sheet
     if savePNG(cg, name, source) {
-      saved = current
-      RecentEdit.shared.remember(self)
+      completedExport(current, dragged: false)
+    }
+  }
+  func completedExport(_ exported: Sheet, dragged: Bool) {
+    guard controller.editor === self, recaptureID == nil else { return }
+    notice(dragged ? "已拖出图片" : "已保存图片", .success, on: self)
+    guard sheet == exported, typing == nil, before == nil, !outline.cropping else { return }
+    saved = exported
+    RecentEdit.shared.remember(self)
+    if dragged ? settings.closeAfterDrag : settings.closeAfterSave {
+      close(restoreFocus: !dragged)
     }
   }
   func confirm() -> Bool {

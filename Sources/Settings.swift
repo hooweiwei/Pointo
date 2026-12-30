@@ -64,7 +64,7 @@ enum Page: String, CaseIterable {
   case about = "关于"
   var subtitle: String {
     switch self {
-    case .general: return "启动、截图权限与软件更新"
+    case .general: return "外观、启动、截图权限与软件更新"
     case .keys: return "全局操作、编辑器与常用键位"
     case .style: return "标注工具、保存位置与重复截图"
     case .language: return "本机 OCR 与 macOS 系统翻译"
@@ -491,7 +491,7 @@ struct SettingsView: View {
             }
           }.formStyle(.grouped)
         }
-      }.id(page)
+      }.id(page).tint(p.theme.tint)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, SettingsWindow.headerHeight, for: .scrollContent)
         .contentMargins(.top, SettingsWindow.headerHeight, for: .scrollIndicators)
@@ -607,6 +607,10 @@ struct SettingsView: View {
     }
   }
   @ViewBuilder var general: some View {
+    card("外观") {
+      ThemeControls()
+      switchRow("跟随系统强调色", "", $p.theme.followsSystem)
+    }
     card("启动与显示") {
       switchRow(
         "登录时启动", login == .requiresApproval ? "等待你在系统设置中允许启动。" : "登录 macOS 后在后台启动 Pointo。",
@@ -765,7 +769,7 @@ struct SettingsView: View {
         Text(recording ? "请按键…" : p.keys[n] ?? "录制…")
           .font(.system(size: 13)).lineLimit(1).fixedSize()
           .foregroundStyle(
-            recording ? Color.accentColor : p.keys[n] == nil ? Color.secondary : Color.primary
+            recording ? p.theme.tint : p.keys[n] == nil ? Color.secondary : Color.primary
           )
           .frame(minWidth: global ? 76 : 58)
       }.accessibilityLabel("录制" + label).accessibilityValue(recording ? "请按键" : p.keys[n] ?? "未设置")
@@ -836,6 +840,10 @@ struct SettingsView: View {
             }), label: "默认保存位置")
       }
     }
+    card("完成操作后") {
+      switchRow("保存图片后关闭标注窗口", "取消保存或保存失败时保留窗口。", $p.closeAfterSave)
+      switchRow("成功拖出图片后关闭标注窗口", "适用于 Finder 和支持接收图片文件的输入框。", $p.closeAfterDrag)
+    }
     NamingSettings(naming: $p.naming)
     card("重复上次截图区域") {
       switchRow(
@@ -885,7 +893,7 @@ struct SettingsView: View {
           } else {
             Image(systemName: "square.2.layers.3d").foregroundStyle(.white).frame(
               width: 24, height: 24
-            ).background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7))
+            ).background(p.theme.tint, in: RoundedRectangle(cornerRadius: 7))
           }
           Text(item.name).padding(.leading, 10).lineLimit(1).truncationMode(.middle).help(
             item.name)
@@ -902,7 +910,7 @@ struct SettingsView: View {
               return
             }
             flows.items[i].pinned.toggle()
-          }.foregroundStyle(item.pinned ? Color.blue : Color.primary)
+          }.foregroundStyle(item.pinned ? p.theme.tint : Color.primary)
           smallButton("xmark", "移除") {
             flows.items.remove(at: i)
             flows.icons[item.id] = nil

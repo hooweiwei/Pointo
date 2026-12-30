@@ -66,10 +66,10 @@ func png(_ image: CGImage) -> Data? {
   guard CGImageDestinationFinalize(destination) else { return nil }
   return Data(referencing: data)
 }
-func copyString(_ s: String) {
+func copyString(_ s: String, on editor: Editor? = nil) {
   let pb = NSPasteboard.general
   pb.clearContents()
-  if pb.setString(s, forType: .string) { notice("已拷贝") } else { pointoAlert("拷贝失败") }
+  if pb.setString(s, forType: .string) { notice("已拷贝", .success, on: editor) } else { pointoAlert("拷贝失败") }
 }
 let cacheBase = FileManager.default.temporaryDirectory.appendingPathComponent(
   "Pointo-\(getuid())", isDirectory: true)
@@ -147,7 +147,6 @@ func savePNG(_ cg: CGImage, _ name: String, _ source: URL? = nil) -> Bool {
     if !defaults.bool(forKey: "fixedFolder") {
       defaults.set(url.deletingLastPathComponent(), forKey: "folder")
     }
-    notice("图片已保存")
     return true
   } catch {
     pointoAlert("保存失败", error.localizedDescription)
@@ -223,7 +222,7 @@ final class Pin: NSImageView {
   @objc func performItem(_ item: NSMenuItem) {
     switch item.tag {
     case 0: _ = deliver(cg, name)
-    case 1: _ = savePNG(cg, name)
+    case 1: if savePNG(cg, name) { notice("已保存图片", .success, anchor: panel.frame) }
     case 2:
       resize(1)
       panel.alphaValue = 1
@@ -231,12 +230,12 @@ final class Pin: NSImageView {
       if draft.map({ controller.reopen($0) }) ?? controller.open(cg, name: name) { closePin() }
     case 4:
       guard !Preferences.shared.hidden else {
-        notice("请先显示菜单栏图标，方便关闭穿透")
+        notice("请先显示菜单栏图标，方便关闭穿透", .warning, anchor: panel.frame)
         return
       }
       panel.ignoresMouseEvents = true
       WindowBridge.shared.report()
-      notice("从 Pointo 菜单关闭鼠标穿透")
+      notice("从 Pointo 菜单关闭鼠标穿透", anchor: panel.frame)
     case 5: resize(CGFloat(cg.width) / (panel.backingScaleFactor * base.width))
     default: closePin()
     }
