@@ -250,16 +250,19 @@ func runChecks() {
     check(
       !access.canCapture() && prompts == 1 && requests == 0 && resets == 0,
       "upgrade denial offers help without resetting")
-    access.confirmRepair()
-    check(!access.resetting && resets == 0, "cancel leaves authorization untouched")
+    access.authorize()
+    check(!access.resetting && resets == 0 && prompts == 2, "cancel leaves authorization untouched")
     permitsReset = true
-    access.confirmRepair()
+    access.authorize()
     access.confirmRepair()
     check(access.resetting && !access.canCapture(), "block concurrent repairs and captures")
     pump()
     check(
-      resets == 1 && requests == 1 && settings == 1 && access.needsRestart && !access.allowed,
-      "repair requests consent and offers settings")
+      resets == 1 && requests == 1 && settings == 0 && access.needsRestart && !access.allowed
+        && controller.prefsWindow == nil,
+      "repair requests consent without automatically opening settings")
+    access.openPermissions()
+    check(settings == 1 && controller.prefsWindow == nil, "explicit settings opens only system permissions")
     granted = true
     access.refresh()
     check(
@@ -298,6 +301,28 @@ func runChecks() {
         return true
       }, reset: { fatalError() }, settings: { fatalError() }, alert: { _, _, _ in fatalError() })
     check(fresh.canCapture(), "first grant continues capture without reset")
+
+    var firstRequests = 0
+    let first = ScreenAccess(
+      upgraded: false, preflight: { firstRequests > 0 },
+      request: { firstRequests += 1; return true },
+      reset: { fatalError() }, settings: { fatalError() }, alert: { _, _, _ in fatalError() })
+    check(first.statusText == "未授权，版本更新后需重新授权。", "ungranted status")
+    first.authorize()
+    first.authorize()
+    check(firstRequests == 1 && first.allowed && first.statusText == "已授权。",
+      "first settings authorization requests once without resetting")
+
+    var promptChoices = [2, 0]
+    var updateRequests = 0
+    let updated = ScreenAccess(
+      upgraded: true, preflight: { false },
+      request: { updateRequests += 1; return false }, reset: { true },
+      settings: { fatalError() }, alert: { _, _, _ in promptChoices.removeFirst() })
+    check(!updated.canCapture(), "upgrade prompt starts reauthorization")
+    pump()
+    check(updateRequests == 1 && promptChoices.isEmpty && updated.needsRestart
+      && controller.prefsWindow == nil, "upgrade prompt never opens preferences")
   }
   checkScreenAccess()
   let now = Date()

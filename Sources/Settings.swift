@@ -530,7 +530,7 @@ struct SettingsView: View {
       }
   }
   func setting<V: View>(
-    _ title: String, _ note: String = "", warning: Bool = false,
+    _ title: String, _ note: String = "", statusColor: Color? = nil,
     @ViewBuilder control: () -> V
   ) -> some View {
     LabeledContent {
@@ -539,7 +539,9 @@ struct SettingsView: View {
       Text(title)
       if !note.isEmpty {
         HStack(spacing: 5) {
-          if warning { Circle().fill(.orange).frame(width: 6, height: 6).accessibilityHidden(true) }
+          if let statusColor {
+            Circle().fill(statusColor).frame(width: 7, height: 7).accessibilityHidden(true)
+          }
           Text(note).settingsNote().fixedSize(horizontal: false, vertical: true)
         }
       }
@@ -617,11 +619,11 @@ struct SettingsView: View {
     }
     card("截图并标注") {
       setting(
-        "屏幕录制权限", access.resetting ? "正在重置…" : access.allowed ? "已允许截图。" : "尚未获得权限，可用剪贴板标注。",
-        warning: !access.allowed
+        "屏幕录制权限", access.statusText, statusColor: access.allowed ? .green : .orange
       ) {
         HStack {
-          Button("重新授权…") { access.confirmRepair() }
+          Button(access.resetting ? "授权中…" : "立即授权") { access.authorize() }
+            .disabled(access.allowed)
           Button("打开系统设置…") { access.openPermissions() }
         }.disabled(access.resetting)
       }

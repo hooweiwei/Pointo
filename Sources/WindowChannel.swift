@@ -103,7 +103,7 @@ enum WindowMessage: Codable {
   case draft(Sheet, String, URL?)
   case register(String, String)
   case registered(String, String, Bool)
-  case permissions, repair, restart, check, download, cancelDownload, discard, install
+  case permissions, authorize, restart, check, download, cancelDownload, discard, install
   case refresh
   case conflict(String)
   case exiting

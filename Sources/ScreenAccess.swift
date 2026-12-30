@@ -81,11 +81,25 @@ final class ScreenAccess: ObservableObject {
       return
     }
 
-    if !allowed {
-      needsRestart = true
-      if !testing { controller.settings(.general) }
-    }
+    if !allowed { needsRestart = true }
     settings()
+  }
+
+  var statusText: String { allowed ? "已授权。" : "未授权，版本更新后需重新授权。" }
+
+  func authorize() {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.authorize)
+      return
+    }
+    guard !resetting, !requesting else { return }
+    refresh()
+    guard !allowed else { return }
+    if upgraded || deniedByCapture {
+      confirmRepair()
+    } else if !askSystem() {
+      showHelp()
+    }
   }
 
   func canCapture() -> Bool {
@@ -139,11 +153,6 @@ final class ScreenAccess: ObservableObject {
   }
 
   func confirmRepair() {
-    if WindowBridge.child {
-      WindowBridge.shared.post(.repair)
-      return
-    }
-
     guard !resetting, !requesting else { return }
     guard
       alert(
@@ -169,7 +178,8 @@ final class ScreenAccess: ObservableObject {
       if askSystem() {
         if !testing { notice("录屏权限已恢复，请重新截图") }
       } else {
-        openPermissions()
+        // A denied or pending request must not bring either settings window forward.
+        if !testing { notice("录屏权限尚未生效，请在系统设置中允许 Pointo 录屏") }
       }
     }
   }

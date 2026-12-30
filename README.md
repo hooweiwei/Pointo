@@ -76,10 +76,10 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.5.0（Build 18） | 备用下载 |
+| Mac 机型 | Pointo 1.5.1（Build 19） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.5.0/Pointo-1.5.0-macOS-arm64.dmg)（5.1 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.5.0/Pointo-1.5.0-macOS-arm64.zip)（2.3 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.5.0/Pointo-1.5.0-macOS-x86_64.dmg)（5.2 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.5.0/Pointo-1.5.0-macOS-x86_64.zip)（2.3 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.5.1/Pointo-1.5.1-macOS-arm64.dmg)（5.1 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.5.1/Pointo-1.5.1-macOS-arm64.zip)（2.3 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.5.1/Pointo-1.5.1-macOS-x86_64.dmg)（5.2 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.5.1/Pointo-1.5.1-macOS-x86_64.zip)（2.3 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -87,7 +87,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.5.0)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.5.1)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 
@@ -118,7 +118,7 @@ Pointo 常驻菜单栏，隐藏图标后重新打开应用即可进入设置。�
 
 ## 权限与文件
 
-- **录屏**　从 Pointo 主动截图时使用 ScreenCaptureKit，需要屏幕录制权限。若开关已开启仍反复提示，请先退出所有副本，确认从「应用程序」启动。若仍无法截图，在 Pointo「设置 → 通用设置 → 屏幕录制权限」点击「重新授权…」。确认后只重置当前用户对 Pointo 的录屏授权，请按 macOS 提示重新允许，必要时重启 Pointo。若重置失败，可在「隐私与安全 → 录屏与系统录音」移除旧记录，重新添加安装的 Pointo。
+- **录屏**　从 Pointo 主动截图时使用 ScreenCaptureKit，需要屏幕录制权限。首次可在 Pointo「设置 → 通用设置 → 屏幕录制权限」点击「立即授权」。绿色圆点表示已授权，橙色表示未授权。更新后若弹窗提示重新授权，可按提示操作，或点「打开系统设置」手动检查。若开关已开启仍反复提示，请退出所有副本，从「应用程序」重新启动。选择「重新授权…」并确认后，只重置当前用户对 Pointo 的录屏授权，请按 macOS 提示重新允许，必要时重启 Pointo。若重置失败，可在「隐私与安全 → 录屏与系统录音」移除旧记录，重新添加安装的 Pointo。
 - **自动滚动**　可能需要在「隐私与安全性 → 辅助功能」允许 Pointo 模拟滚动。手动滚动无需此权限。暂停自动滚动后仍会采集选区，点击完成或取消结束。
 - **快捷指令**　读取原生图标可能请求自动化权限。首次运行每条指令前会确认，后续点选即可执行。请检查指令自身是否联网或修改文件。
 - **临时文件**　为支持带文件名粘贴和拖出图片，拷贝或拖出时会在系统临时目录的 `Pointo-<uid>/Clipboard` 暂存 PNG。快捷指令的输入文件放在 `Runs` 下，运行结束后尝试删除。应用启动时尝试清理这两个目录内超过 24 小时的临时子目录。
