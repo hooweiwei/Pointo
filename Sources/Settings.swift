@@ -491,7 +491,7 @@ struct SettingsView: View {
             }
           }.formStyle(.grouped)
         }
-      }.id(page).tint(p.theme.tint)
+      }.id(page)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, SettingsWindow.headerHeight, for: .scrollContent)
         .contentMargins(.top, SettingsWindow.headerHeight, for: .scrollIndicators)
@@ -769,7 +769,7 @@ struct SettingsView: View {
         Text(recording ? "请按键…" : p.keys[n] ?? "录制…")
           .font(.system(size: 13)).lineLimit(1).fixedSize()
           .foregroundStyle(
-            recording ? p.theme.tint : p.keys[n] == nil ? Color.secondary : Color.primary
+            recording ? Color.accentColor : p.keys[n] == nil ? Color.secondary : Color.primary
           )
           .frame(minWidth: global ? 76 : 58)
       }.accessibilityLabel("录制" + label).accessibilityValue(recording ? "请按键" : p.keys[n] ?? "未设置")
@@ -893,7 +893,7 @@ struct SettingsView: View {
           } else {
             Image(systemName: "square.2.layers.3d").foregroundStyle(.white).frame(
               width: 24, height: 24
-            ).background(p.theme.tint, in: RoundedRectangle(cornerRadius: 7))
+            ).background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7))
           }
           Text(item.name).padding(.leading, 10).lineLimit(1).truncationMode(.middle).help(
             item.name)
@@ -910,7 +910,7 @@ struct SettingsView: View {
               return
             }
             flows.items[i].pinned.toggle()
-          }.foregroundStyle(item.pinned ? p.theme.tint : Color.primary)
+          }.foregroundStyle(item.pinned ? Color.accentColor : Color.primary)
           smallButton("xmark", "移除") {
             flows.items.remove(at: i)
             flows.icons[item.id] = nil
