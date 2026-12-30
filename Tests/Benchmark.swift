@@ -29,6 +29,51 @@ func runChecks() {
   }
   pump(1)
   report("cold")
+  if mode == "recording" {
+    // Exercise the real overlay without starting capture, sound or global monitors.
+    let rect = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    let session = RecordingSession(target: .region(rect), screen: activeScreen(), id: CGMainDisplayID())
+    let canvas = RecordingCanvas(frame: rect)
+    canvas.session = session
+    for i in 0..<80 {
+      var samples = [CGPoint]()
+      for j in 0..<160 {
+        let y = Double((i / 10) * 120 + 60) + 24.0 * sin(Double(j) / 14.0)
+        samples.append(CGPoint(x: Double((i % 10) * 180 + j), y: y))
+      }
+      session.addMark(Mark(tool: .pen, style: Style(color: "#FF453A", width: 3),
+        a: samples.first!, b: samples.last!, points: samples))
+    }
+    let context = CGContext(data: nil, width: 3840, height: 2160, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.translateBy(x: 0, y: 2160)
+    context.scaleBy(x: 2, y: -2)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    func paint(_ area: CGRect) {
+      context.saveGState()
+      context.clip(to: area)
+      canvas.draw(area)
+      context.restoreGState()
+    }
+    paint(rect)
+    for area in [rect, CGRect(x: 1700, y: 990, width: 220, height: 90),
+      CGRect(x: 60, y: 30, width: 100, height: 80)] {
+      let start = ProcessInfo.processInfo.systemUptime
+      for i in 0..<60 {
+        autoreleasepool {
+          canvas.hint = i.isMultiple(of: 2) ? "⌘⇧S" : ""
+          paint(area)
+        }
+      }
+      let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000 / 60
+      print("overlay", area, String(format: "%.3f ms/redraw", ms))
+    }
+    report("overlay")
+    return
+  }
   let mixed = mode == "mixed" || mode == "longMixed"
   if mixed || mode == "pages" || mode == "scrollPages" {
     func detailScroll(_ view: NSView) -> NSScrollView? {

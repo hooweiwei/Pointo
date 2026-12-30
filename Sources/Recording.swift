@@ -99,7 +99,26 @@ final class RecordingSession: ObservableObject {
   private let border = RecordingBorder()
   private var follow: Timer?
   private var frame = CGRect.zero
-  @Published var marks: [Mark] = [] { didSet { canvas.needsDisplay = true } }
+  // Only the empty/non-empty transition changes the toolbar.
+  @Published private(set) var hasMarks = false
+  private(set) var marks: [RecordingMark] = []
+  func addMark(_ mark: Mark) {
+    let item = RecordingMark(mark)
+    marks.append(item)
+    canvas.setNeedsDisplay(item.area)
+    if !hasMarks { hasMarks = true }
+  }
+  func undoMark() {
+    guard let item = marks.popLast() else { return }
+    canvas.setNeedsDisplay(item.area)
+    if marks.isEmpty { hasMarks = false }
+  }
+  func clearMarks() {
+    guard hasMarks else { return }
+    marks.removeAll()
+    canvas.needsDisplay = true
+    hasMarks = false
+  }
   @Published var tool: Tool? { didSet { updateInput() } }
   var canAnnotate: Bool { ink != nil }
   var showingTools: Bool { panel.isVisible }

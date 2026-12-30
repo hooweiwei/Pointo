@@ -106,9 +106,9 @@ func runChecks() {
       let mark = Mark(
         tool: .rect, style: Style(color: "#FF453A"), a: CGPoint(x: 10, y: 10),
         b: CGPoint(x: 120, y: 80))
-      session.marks = [mark]
+      session.addMark(mark)
       controller.invoke(70)
-      guard session.marks == [mark], ink.ignoresMouseEvents, !session.showingTools,
+      guard session.marks.map(\.mark) == [mark], ink.ignoresMouseEvents, !session.showingTools,
         session.tool == nil
       else { throw Failure("Tools still active") }
       print("PASS status temporarily visible, red border and live tools")

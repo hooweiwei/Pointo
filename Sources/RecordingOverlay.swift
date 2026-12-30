@@ -47,11 +47,40 @@ final class RecordingBorder: NSView {
   }
 }
 
+// Immutable bounds avoid rescanning every pen sample on each mouse event.
+struct RecordingMark {
+  let mark: Mark
+  let area: CGRect
+
+  init(_ mark: Mark) {
+    self.mark = mark
+    // Arrowheads extend up to two stroke widths sideways. Allow for antialiasing.
+    let pad = mark.tool == .text ? mark.fontSize : mark.style.width * 2 + 2
+    area = mark.box.insetBy(dx: -pad, dy: -pad).integral
+  }
+}
+
 // Separate from the border so only intentional marks can enter the video.
 final class RecordingCanvas: NSView, NSTextFieldDelegate {
   private var field: NSTextField?
   private var edges = Set<CGRectEdge>()
-  var hint = "" { didSet { needsDisplay = true } }
+  private var label: NSAttributedString?
+  var hintArea: CGRect {
+    guard let label else { return .null }
+    let size = label.size()
+    return CGRect(x: bounds.maxX - size.width - 28, y: bounds.maxY - size.height - 22,
+      width: size.width, height: size.height).insetBy(dx: -12, dy: -6)
+  }
+  var hint = "" {
+    didSet {
+      guard hint != oldValue else { return }
+      let previous = hintArea
+      label = hint.isEmpty ? nil : NSAttributedString(string: hint, attributes: [
+        .font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white,
+      ])
+      setNeedsDisplay(previous.union(hintArea).insetBy(dx: -2, dy: -2).integral)
+    }
+  }
   override func resetCursorRects() {
     guard session?.movable == true else {
       if session?.tool != nil { addCursorRect(bounds, cursor: .crosshair) }
@@ -81,7 +110,7 @@ final class RecordingCanvas: NSView, NSTextFieldDelegate {
       var mark = Mark(
         tool: .text, style: Style(color: "#FF453A"), a: p, b: p, text: input.stringValue)
       mark.fitText(in: bounds)
-      session?.marks.append(mark)
+      session?.addMark(mark)
     }
     input.removeFromSuperview()
     window?.resignKey()
@@ -113,22 +142,17 @@ final class RecordingCanvas: NSView, NSTextFieldDelegate {
       NSColor.black.withAlphaComponent(1 / 255).setFill()
       dirtyRect.fill()
     }
-    for mark in session?.marks ?? [] { mark.draw(in: bounds) }
+    for item in session?.marks ?? [] where item.area.intersects(dirtyRect) {
+      item.mark.draw(in: bounds)
+    }
     draft?.draw(in: bounds)
-    if !hint.isEmpty {
-      let label = NSAttributedString(
-        string: hint,
-        attributes: [
-          .font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white,
-        ])
-      let size = label.size()
-      let origin = CGPoint(x: bounds.maxX - size.width - 28, y: bounds.maxY - size.height - 22)
-      NSColor.black.withAlphaComponent(0.76).setFill()
-      NSBezierPath(
-        roundedRect: CGRect(origin: origin, size: size).insetBy(dx: -12, dy: -6), xRadius: 9,
-        yRadius: 9
-      ).fill()
-      label.draw(at: origin)
+    if let label {
+      let area = hintArea
+      if area.intersects(dirtyRect) {
+        NSColor.black.withAlphaComponent(0.76).setFill()
+        NSBezierPath(roundedRect: area, xRadius: 9, yRadius: 9).fill()
+        label.draw(at: area.origin.offset(12, 6))
+      }
     }
   }
   override func mouseDown(with event: NSEvent) {
@@ -166,14 +190,25 @@ final class RecordingCanvas: NSView, NSTextFieldDelegate {
       self.start = now
     } else if draft != nil {
       let p = convert(event.locationInWindow, from: nil)
-      draft?.b = p
-      if draft?.tool == .pen { draft?.points.append(p) }
-      needsDisplay = true
+      if let last = draft?.b, draft?.tool == .pen {
+        // Only the last joint and the new segment change while extending a stroke.
+        let segment = CGRect(origin: last, size: .zero).union(CGRect(origin: p, size: .zero))
+        let pad = (draft?.style.width ?? 3) + 2
+        setNeedsDisplay(segment.insetBy(dx: -pad, dy: -pad).integral)
+        draft?.points.append(p)
+        draft?.b = p
+      } else if var next = draft {
+        let old = RecordingMark(next).area
+        next.b = p
+        setNeedsDisplay(old.union(RecordingMark(next).area))
+        draft = next
+      }
     }
   }
   override func mouseUp(with event: NSEvent) {
-    if let draft, draft.tool == session?.tool { session?.marks.append(draft) }
-    reset()
+    if let draft, draft.tool == session?.tool { session?.addMark(draft) }
+    start = nil
+    draft = nil
   }
   func reset() {
     start = nil

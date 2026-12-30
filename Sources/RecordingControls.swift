@@ -83,10 +83,10 @@ struct RecordingControls: View {
           drawing(.text, MainGlyph.text.image)
           toolbarDivider
           icon("撤销", Image(nsImage: MainGlyph.undo.image)) {
-            if !session.marks.isEmpty { session.marks.removeLast() }
-          }.disabled(session.marks.isEmpty)
-          icon("清空标注", Image(nsImage: MainGlyph.eraser.image)) { session.marks.removeAll() }
-            .disabled(session.marks.isEmpty)
+            session.undoMark()
+          }.disabled(!session.hasMarks)
+          icon("清空标注", Image(nsImage: MainGlyph.eraser.image)) { session.clearMarks() }
+            .disabled(!session.hasMarks)
           toolbarDivider
         }
         option("录制麦克风", session.options.microphone ? "mic" : "mic-off", \.microphone)

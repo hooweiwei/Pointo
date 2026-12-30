@@ -19,6 +19,74 @@ func runChecks() {
     try? rep.representation(using: .png, properties: [:])?.write(
       to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
   }
+  func checkRecordingPaint(_ session: RecordingSession) {
+    let view = RecordingCanvas(frame: CGRect(x: 0, y: 0, width: 480, height: 320))
+    view.session = session
+    func bitmap() -> CGContext {
+      let c = CGContext(data: nil, width: 960, height: 640, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      c.translateBy(x: 0, y: 640)
+      c.scaleBy(x: 2, y: -2)
+      return c
+    }
+    let partial = bitmap()
+    let reference = bitmap()
+    func render(_ c: CGContext, _ area: CGRect, full: Bool = false) -> Data {
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+      c.saveGState()
+      c.clip(to: area)
+      view.draw(full ? view.bounds : area)
+      c.restoreGState()
+      NSGraphicsContext.restoreGraphicsState()
+      return Data(bytes: c.data!, count: c.bytesPerRow * c.height)
+    }
+    var previous = render(bitmap(), view.bounds)
+    func compare(_ area: CGRect, _ title: String) {
+      // Quartz antialiasing depends on clipping. Compare culled vs all marks under
+      // identical clips, then independently check the full-frame change fits the clip.
+      check(render(partial, area) == render(reference, area, full: true),
+        "recording partial redraw " + title)
+      let current = render(bitmap(), view.bounds)
+      let x0 = max(0, Int(area.minX * 2)) * 4
+      let x1 = min(partial.width, Int(area.maxX * 2)) * 4
+      let stride = partial.bytesPerRow
+      let covered = (0..<partial.height).allSatisfy { row in
+        let y = row  // Flipped context maps y = 0 to the first bitmap row.
+        let start = row * stride
+        let end = start + stride
+        if CGFloat(y) < area.minY * 2 || CGFloat(y) >= area.maxY * 2 {
+          return previous[start..<end] == current[start..<end]
+        }
+        return previous[start..<(start+x0)] == current[start..<(start+x0)]
+          && previous[(start+x1)..<end] == current[(start+x1)..<end]
+      }
+      check(covered, "recording redraw covers all changed pixels " + title)
+      previous = current
+    }
+    let a = CGPoint(x: 55, y: 40), b = CGPoint(x: 415, y: 282)
+    for tool in [Tool.pen, .arrow, .line, .rect, .oval, .text] {
+      var mark = Mark(tool: tool, style: Style(color: "#FF453A", width: 3), a: a, b: b,
+        points: [a, CGPoint(x: 445, y: 294), b], text: "测试 Pointo")
+      if tool == .text { mark.fitText(in: view.bounds) }
+      session.addMark(mark)
+      compare(session.marks.last!.area, tool.rawValue)
+    }
+    check(session.hasMarks && session.marks.count == 6, "recording undo enabled")
+    for label in ["⌘⇧S", "⌃C", ""] {
+      let old = view.hintArea
+      view.hint = label
+      let change = old.union(view.hintArea).insetBy(dx: -2, dy: -2).integral
+      check(change.width < 200 && change.height < 80, "recording shortcut update stays local")
+      compare(change, "shortcut " + label)
+    }
+    let area = session.marks.last!.area
+    session.undoMark()
+    compare(area, "undo")
+    session.clearMarks()
+    compare(view.bounds, "clear")
+    check(!session.hasMarks && session.marks.isEmpty, "recording undo disabled after clearing")
+  }
   func checkSurfaces(_ editor: Editor) {
     guard let halo = editor.glow.contentView, let content = editor.window.contentView else {
       return
@@ -1505,6 +1573,7 @@ func runChecks() {
       "shortcut failure cleans copy and preserves original video")
     let video = RecordingSession(target: .region(CGRect(x: 0, y: 0, width: 480, height: 320)),
       screen: activeScreen(), id: CGMainDisplayID())
+    checkRecordingPaint(video)
     controller.video = video
     video.present()
     pump()
