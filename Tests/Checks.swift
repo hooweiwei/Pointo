@@ -1376,7 +1376,7 @@ func runChecks() {
     "shortcut identifier")
   let menu = NSMenu()
   controller.menuNeedsUpdate(menu)
-  check(menu.items.first?.title == "自定义截图" && menu.size.width >= 220, "status menu")
+  check(menu.items.first?.title == "返回当前标注窗口" && menu.size.width >= 220, "status menu")
   let statusCommands = menu.items.filter { !$0.isSeparatorItem }
   check(statusCommands.allSatisfy { $0.image?.isValid == true }, "status menu symbols")
   if #available(macOS 27.0, *) {
@@ -1393,14 +1393,20 @@ func runChecks() {
   }
   check(
     menu.items.split(whereSeparator: { $0.isSeparatorItem }).map { $0.map(\.tag) } == [
-      [0, 11, 16, 12, 0], [1, 2, 3, 5], [6, 7, 8, 9], [10],
-    ] && menu.items[1].title == "全屏截图",
-    "capture and clipboard commands")
-  check(
-    menu.items.filter { !$0.isSeparatorItem && $0.tag != 5 }.map(\.title) == [
-      "自定义截图", "全屏截图", "滚动长截图", "重复上次截图", "延迟截图", "标注剪切板图片", "固定剪切板图片", "标注访达图片", "快捷键", "管理快捷指令",
-      "设置", "关于Pointo", "退出Pointo",
-    ], "renamed menu retains actions")
+      [5], [0, 1, 3], [11, 16, 12, 0], [2], [6, 8, 9], [10],
+    ], "status menu groups")
+  check(statusCommands.dropFirst().map(\.title) == [
+    "框选或窗口截图", "标注剪贴板图片", "打开图片并标注…", "全屏截图", "滚动长截图",
+    "重复截取上次区域", "延迟截图", "将剪贴板图片置顶", "设置快捷键…", "设置…", "关于 Pointo", "退出 Pointo",
+  ], "renamed menu retains actions")
+  pref.autoRepeat = true
+  controller.delayTimer = Timer(timeInterval: 5, repeats: false) { _ in }
+  controller.menuNeedsUpdate(menu)
+  check(menu.item(withTag: 12)?.title == "重复截取并自动保存" &&
+    menu.items.filter { !$0.isSeparatorItem && $0.isEnabled }.map(\.tag) == [15, 10], "delay restrictions")
+  controller.cancelDelay()
+  pref.autoRepeat = false
+  controller.menuNeedsUpdate(menu)
   let release = try! JSONDecoder().decode(
     PublishedRelease.self, from: Data(#"{"tag_name":"v1.0.10","assets":[]}"#.utf8))
   check(

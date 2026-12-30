@@ -244,24 +244,35 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       let title =
         tag == 4
         ? (WindowBridge.shared.state?.visible == true || pins.contains { $0.panel.isVisible }
-          ? "隐藏全部贴图" : "显示全部贴图") : commandLabel(action.title)
+          ? "隐藏所有贴图" : "显示所有贴图") : (tag == 12 && prefs.autoRepeat ? "重复截取并自动保存" : commandLabel(action.title))
       let conflict = prefs.failures.contains(action.title)
       add(
-        title + (conflict ? "（热键冲突）" : ""), action.icon, tag,
+        title + (conflict ? "（快捷键冲突）" : ""), action.icon, tag,
         conflict ? "" : prefs.keys[action.title] ?? "")
     }
-    command(0)
-    command(11)
+    menu.autoenablesItems = false
     if scrolling != nil {
       add("完成长截图", "checkmark.circle", 16)
       add("取消长截图", "xmark.circle", 17)
-    } else {
-      command(16)
-    }
-    command(12)
-    if delayTimer != nil {
+    } else if delayTimer != nil {
       add("取消延迟截图", "xmark.circle", 15)
     } else {
+      if editor != nil || WindowBridge.shared.state?.editor == true {
+        add("返回当前标注窗口", "pencil", 5)
+      }
+      if prefs.allowRecovery && RecentEdit.shared.current != nil {
+        add("继续编辑上次图片", "clock.arrow.circlepath", 13)
+      }
+    }
+    if !menu.items.isEmpty { menu.addItem(.separator()) }
+    command(0)
+    command(1)
+    add("打开图片并标注…", "folder", 3, "⌘O")
+    menu.addItem(.separator())
+    command(11)
+    if scrolling == nil { command(16) }
+    command(12)
+    if delayTimer == nil {
       let parent = menu.addItem(withTitle: "延迟截图", action: nil, keyEquivalent: "")
       parent.setStatusSymbol("timer")
       let sub = NSMenu()
@@ -279,29 +290,33 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       }
     }
     menu.addItem(.separator())
-    command(1)
     command(2)
-    add("标注访达图片", "folder", 3, "⌘O")
-    if prefs.allowRecovery && RecentEdit.shared.current != nil {
-      add("重新编辑上次截图", "clock.arrow.circlepath", 13)
-    }
-    if editor != nil || WindowBridge.shared.state?.editor == true { add("返回标注", "pencil", 5) }
-    menu.addItem(.separator())
-    add("快捷键", "keyboard", 6)
-    add("管理快捷指令", "square.2.layers.3d", 7)
-    if let version = UpdateChecker.shared.available {
-      add("查看新版 Pointo " + version + "…", "arrow.down.circle", 18)
-    }
-    add("设置", "gearshape", 8, "⌘,")
-    add("关于Pointo", "info.circle", 9)
-    menu.addItem(.separator())
     if !pins.isEmpty || (WindowBridge.shared.state?.pins ?? 0) > 0 { command(4) }
     if WindowBridge.shared.state?.passThrough == true
       || pins.contains(where: { $0.panel.ignoresMouseEvents })
     {
-      add("关闭全部贴图的鼠标穿透", "cursorarrow", 14)
+      add("恢复所有贴图的鼠标交互", "cursorarrow", 14)
     }
-    add("退出Pointo", "power", 10, "⌘Q")
+    menu.addItem(.separator())
+    if !globalCommands.contains(where: { prefs.keys[$0] != nil }) {
+      add("设置快捷键…", "keyboard", 6)
+    }
+    add("设置…", "gearshape", 8, "⌘,")
+    if let version = UpdateChecker.shared.available {
+      add("查看新版本 " + version + "…", "arrow.down.circle", 18)
+    }
+    add("关于 Pointo", "info.circle", 9)
+    menu.addItem(.separator())
+    add("退出 Pointo", "power", 10, "⌘Q")
+    for item in menu.items where !item.isSeparatorItem {
+      item.isEnabled = canInvoke(item.tag)
+    }
+  }
+  func canInvoke(_ tag: Int) -> Bool {
+    guard NSApp.modalWindow == nil, selector == nil, !capturing else { return false }
+    if tag == 10 { return true }
+    if scrolling != nil { return tag == 16 || tag == 17 }
+    return delayTimer == nil || tag == 15
   }
   @objc func menuAction(_ i: NSMenuItem) { invoke(i.tag) }
   func rememberApp() {

@@ -640,7 +640,7 @@ struct SettingsView: View {
         }
       }
       switchRow("自动吸附窗口", "单击截取高亮窗口，拖动自由框选。按空格临时切换。", $p.snapWindows)
-      switchRow("允许恢复上次截图", "含遮挡前原图和标注。保留 10 分钟，关闭或退出即清除。", $p.allowRecovery)
+      switchRow("允许继续编辑上次图片", "暂存最近一次输出的原图和标注，最多保留 10 分钟。原图包含隐私遮挡前的内容。关闭此选项或退出 Pointo 后清除。", $p.allowRecovery)
     }
   }
   @ViewBuilder var keys: some View {
@@ -818,16 +818,16 @@ struct SettingsView: View {
           Button("选择文件夹…") { chooseRepeatFolder() }.help(p.repeatFolder?.path ?? "未选择")
         }
       }
-      setting("全局快捷键") {
-        HStack {
+      setting("截图区域") {
           Button("重置区域") {
             RepeatArea.last = nil
             notice("下次重复截图时重新框选")
           }
+      }
+      setting("全局快捷键") {
           Button(p.keys["重复上次截图区域"] ?? "设置快捷键…") {
             navigation.page = .keys
           }
-        }
       }
     }
   }

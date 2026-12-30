@@ -13,11 +13,11 @@ let globalActions = [
 // Titles stored in existing keyboard preferences remain stable across menu copy changes.
 func commandLabel(_ name: String) -> String {
   switch name {
-  case "截图并标注": return "自定义截图"
+  case "截图并标注": return "框选或窗口截图"
   case "全屏截图并标注": return "全屏截图"
-  case "重复上次截图区域": return "重复上次截图"
-  case "标注剪贴板图片": return "标注剪切板图片"
-  case "固定剪贴板图片": return "固定剪切板图片"
+  case "重复上次截图区域": return "重复截取上次区域"
+  case "显示或隐藏全部贴图": return "显示或隐藏所有贴图"
+  case "固定剪贴板图片": return "将剪贴板图片置顶"
   default: return name
   }
 }
