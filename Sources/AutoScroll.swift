@@ -53,7 +53,15 @@ struct ScrollTarget {
     window = id
     distance = Int32(min(160, max(6, region.height * 0.18)))
   }
-  func advance(upward: Bool) -> Bool {
+  func advance(upward: Bool, factor: CGFloat = 1, center: CGPoint? = nil, size: CGSize = .zero)
+    -> Bool
+  {
+    var point = self.point
+    if let center {
+      point.x += (center.x - 0.5) * size.width
+      point.y += (center.y - 0.5) * size.height
+    }
+    let distance = max(6, Int32(CGFloat(self.distance) * factor))
     guard CGPreflightPostEventAccess(), Self.frontWindow(at: point) == window,
       NSEvent.pressedMouseButtons == 0,
       NSEvent.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
@@ -73,6 +81,10 @@ final class ScrollPanel: NSPanel {
   weak var session: ScrollSession?
   override var canBecomeKey: Bool { true }
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown, event.keyCode == 53 {
+      session?.cancel()
+      return
+    }
     if event.type == .keyDown, event.keyCode == 49,
       event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
     {

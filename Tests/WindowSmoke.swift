@@ -43,6 +43,11 @@ func windowSmoke() {
           win.close()
           uiPhase = 1
         } else if uiPhase == 1, let e = c.editor {
+          e.recapture(scroll: cycles.isMultiple(of: 2))
+          uiPhase = 4
+        } else if uiPhase == 4, let e = c.editor, e.recaptureID == nil {
+          precondition(e.window.isVisible && e.switches.isVisible)
+          print("PASS restore on unavailable capture display")
           precondition(e.renderer.image.width == 3840 && e.name == "Test.png")
           e.sheet.marks.append(
             Mark(tool: .arrow, style: Style(), a: .zero, b: CGPoint(x: 150, y: 150)))
@@ -73,7 +78,9 @@ func windowSmoke() {
           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.setFillColor(gray: 0.6, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: 3840, height: 2160))
-        c.open(ctx.makeImage()!, name: "Test.png") { ok in precondition(ok) }
+        let area = RepeatArea(display: "unavailable", size: CGSize(width: 4000, height: 2400),
+          scale: 1, rect: CGRect(x: 0, y: 0, width: 3840, height: 2160))
+        c.open(ctx.makeImage()!, name: "Test.png", area: area) { ok in precondition(ok) }
         phase = 2
       case 2
       where (single ? c.pins.first?.panel.isVisible : b.state?.visible) == true

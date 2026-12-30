@@ -5,6 +5,11 @@ import Foundation
 // separately, with a hard limit so capture cannot grow indefinitely.
 final class ScrollStitch {
   enum Step: Equatable { case added, still, mismatch, limit }
+  // Track a reverse scroll with one small grayscale viewport, never a frame history.
+  private var live = [UInt8]()
+  private(set) var rewind = 0
+  private(set) var goingUp = false
+  private(set) var movingCenter: CGPoint?
   static let maxPixels = 24_000_000
   static let maxHeight = 30_000
   static func heightLimit(width: Int) -> Int { min(maxHeight, maxPixels / max(1, width)) }
@@ -20,6 +25,8 @@ final class ScrollStitch {
   struct Match {
     let shift: Int
     let seam: Int
+    let error: Double
+    let center: CGPoint
   }
 
   // Overlay scrollbars fade out after the content stops moving. Ignore changes
@@ -118,12 +125,25 @@ final class ScrollStitch {
         guard best < 0.14, second > best * 1.35 + 0.008, score(offset, every: 1) < 0.14 else {
           return nil
         }
-        return Match(shift: offset, seam: top + (span - offset) / 2)
+        // Use the median active column so a stationary sidebar does not steer the wheel.
+        var histogram = [Int](repeating: 0, count: n)
+        for p in stride(from: 0, to: points.count, by: step) { histogram[points[p] % n] += 1 }
+        var remaining = histogram.reduce(0, +) / 2
+        var column = 0
+        while column < n - 1 && remaining >= histogram[column] {
+          remaining -= histogram[column]
+          column += 1
+        }
+        let center = CGPoint(
+          x: (CGFloat(column) + 0.5) / CGFloat(n), y: CGFloat(top + bottom) / CGFloat(2 * h))
+        return Match(shift: offset, seam: top + (span - offset) / 2, error: best, center: center)
       }
     }
   }
 
-  func append(_ frame: CGImage, upward: Bool = false) throws -> Step {
+  func append(_ frame: CGImage, upward: Bool = false, track: Bool = false, detect: Bool = false)
+    throws -> Step
+  {
     let w = frame.width
     let h = frame.height
     let strideBytes = w * 4
@@ -144,12 +164,42 @@ final class ScrollStitch {
     }
     var shift = 0
     var seam = 0
+    var upward = upward
     if !previous.isEmpty {
-      if rows == previous || Self.stationary(previous, rows) { return .still }
-      guard let match = upward ? Self.match(rows, previous) : Self.match(previous, rows) else {
-        return .mismatch
+      let last = rewind == 0 ? previous : live
+      if rows == last || Self.stationary(last, rows) { return .still }
+      func compare(_ ref: [UInt8], up: Bool) -> Match? {
+        up ? Self.match(rows, ref) : Self.match(ref, rows)
       }
+      var forward = compare(last, up: upward)
+      if track || detect, (forward?.error ?? 1) > 0.008,
+        let back = compare(last, up: !upward), back.error + 0.008 < (forward?.error ?? 1)
+      {
+        if detect && height == h {
+          upward.toggle()
+          forward = back
+        } else if track && rewind + back.shift <= height - h {
+          rewind += back.shift
+          live = rows
+          return .still
+        }
+      }
+      if rewind > 0 {
+        if let move = forward, move.shift < rewind {
+          rewind -= move.shift
+          live = rows
+          return .still
+        }
+        if rows == previous || Self.stationary(previous, rows) {
+          rewind = 0
+          live = []
+          return .still
+        }
+        forward = compare(previous, up: upward)
+      }
+      guard let match = forward else { return .mismatch }
       shift = match.shift
+      movingCenter = match.center
       seam = match.seam
       guard height + shift <= Self.heightLimit(width: w) else {
         return .limit
@@ -181,6 +231,9 @@ final class ScrollStitch {
       pixels.append(bytes, count: h * strideBytes)
     }
     previous = rows
+    goingUp = upward
+    rewind = 0
+    live = []
     return .added
   }
 
@@ -192,17 +245,25 @@ final class ScrollStitch {
       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
   }
 
-  func thumbnail() -> CGImage? {
-    guard let original = image(),
+  func output(trim: Int) -> CGImage? {
+    guard trim > 0 else { return image() }
+    guard trim <= height - previous.count / Self.columns else { return nil }
+    return image()?.cropping(
+      to: CGRect(x: 0, y: goingUp ? trim : 0, width: width, height: height - trim))
+  }
+
+  func thumbnail(maxWidth: Int = 96, maxHeight: Int = 96) -> CGImage? {
+    guard let original = image() else { return nil }
+    let scale = min(CGFloat(maxWidth) / CGFloat(width), CGFloat(maxHeight) / CGFloat(height))
+    let w = max(1, Int(CGFloat(width) * scale))
+    let h = max(1, Int(CGFloat(height) * scale))
+    guard
       let c = CGContext(
-        data: nil, width: 96, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
         space: color, bitmapInfo: format)
     else { return nil }
-    let scale = 96 / CGFloat(max(width, height))
-    let w = CGFloat(width) * scale
-    let h = CGFloat(height) * scale
     c.interpolationQuality = .low
-    c.draw(original, in: CGRect(x: (96 - w) / 2, y: (96 - h) / 2, width: w, height: h))
+    c.draw(original, in: CGRect(x: 0, y: 0, width: w, height: h))
     return c.makeImage()
   }
 }

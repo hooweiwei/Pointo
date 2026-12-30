@@ -320,9 +320,9 @@ extension AppController {
     s.begin()
   }
 
-  private func take(
+  func take(
     _ target: CaptureTarget, on screen: NSScreen, id: CGDirectDisplayID, repeating: Bool = false,
-    delay: Int = 0
+    delay: Int = 0, replacing: UUID? = nil
   ) {
     if delay > 0 {
       startDelay(delay) { [weak self] in
@@ -397,8 +397,11 @@ extension AppController {
             pointoAlert("自动保存失败，请手动保存", error.localizedDescription)
           }
         }
-        open(image, anchor: anchor, name: name, area: area)
+        open(image, anchor: anchor, name: name, area: area, replacing: replacing) { ok in
+          if !ok, let replacing { self.resumeCapture(replacing) }
+        }
       } catch {
+        if let replacing { resumeCapture(replacing) }
         if !ScreenAccess.shared.handleDenial(error) {
           pointoAlert("截图失败", error.localizedDescription)
         }

@@ -409,16 +409,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   func pin(_ image: CGImage, _ name: String) { pins.append(Pin(image, name)) }
   @discardableResult func open(
     _ image: CGImage, source: URL? = nil, anchor: CGRect? = nil, name: String? = nil,
-    area: RepeatArea? = nil, restoring: Sheet? = nil, completion: ((Bool) -> Void)? = nil
+    area: RepeatArea? = nil, restoring: Sheet? = nil, replacing: UUID? = nil, completion: ((Bool) -> Void)? = nil
   ) -> Bool {
     if WindowBridge.shared.open(
-      WindowRequest(source: source, anchor: anchor, name: name, area: area, sheet: restoring),
+      WindowRequest(source: source, anchor: anchor, name: name, area: area, sheet: restoring, replacing: replacing),
       image: image, completion: completion)
     {
       return true
     }
+    if let replacing, editor?.recaptureID != replacing {
+      completion?(false)
+      return false
+    }
     if let old = editor {
-      guard old.confirm() else {
+      guard replacing != nil || old.confirm() else {
         completion?(false)
         return false
       }

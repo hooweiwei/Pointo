@@ -126,7 +126,7 @@ final class WindowBridge {
     let (request, image, completion) = pair
     controller.open(
       image, source: request.source, anchor: request.anchor, name: request.name,
-      area: request.area, restoring: request.sheet, completion: completion)
+      area: request.area, restoring: request.sheet, replacing: request.replacing, completion: completion)
   }
 
   func invoke(_ tag: Int) -> Bool {
@@ -247,6 +247,7 @@ final class WindowBridge {
     switch packet.message {
     case .settings(let name):
       if let page = Page(rawValue: name) { c.settings(page) }
+    case .resumeCapture(let id): c.editor?.resumeCapture(id)
     case .invoke(let tag):
       post(.invoked)
       c.invoke(tag)
@@ -257,7 +258,7 @@ final class WindowBridge {
       }
       let ok = c.open(
         image, source: request.source, anchor: request.anchor, name: request.name,
-        area: request.area, restoring: request.sheet)
+        area: request.area, restoring: request.sheet, replacing: request.replacing)
       post(.accepted(request.id, ok))
     case .idle, .quit:
       let quitting: Bool
@@ -302,6 +303,7 @@ final class WindowBridge {
     case .invoked: if !actions.isEmpty { actions.removeFirst() }
     case .accepted(let id, let ok): pending.removeValue(forKey: id)?.2?(ok)
     case .failed(let id): failed(id)
+    case .recapture(let id, let area, let scroll): c.recapture(id, area: area, scroll: scroll)
     case .restore: c.restore()
     case .requestQuit: NSApp.terminate(nil)
     case .cancelled:

@@ -481,6 +481,9 @@ func runChecks() {
   check(
     scroll(50) == .added && scroll(132) == .added && scroll(230) == .added && sticky.height == 530,
     "continuous scroll with static sidebar")
+  check(abs((sticky.movingCenter?.x ?? 0) * 256 - 138) <= 4
+      && abs((sticky.movingCenter?.y ?? 0) * 300 - 175) <= 6,
+    "wheel target follows body beside static sidebar")
   let body = sticky.image()!.cropping(to: CGRect(x: 74, y: 90, width: 128, height: 400))!
   check(
     png(body) == png(page.cropping(to: CGRect(x: 0, y: 0, width: 128, height: 400))!),
@@ -495,6 +498,25 @@ func runChecks() {
   }
   let older = backward.image()!.cropping(to: CGRect(x: 74, y: 90, width: 128, height: 400))!
   check(png(older) == png(body), "scrolling up and down preserves identical message order")
+  for up in [false, true] {
+    let tracking = ScrollStitch()
+    func track(_ y: Int, detect: Bool = false) -> ScrollStitch.Step {
+      let start = up ? 400 - y : y
+      let crop = page.cropping(to: CGRect(x: 0, y: start, width: 128, height: 200))!
+      return try! tracking.append(crop, upward: tracking.goingUp, track: true, detect: detect)
+    }
+    check(track(0) == .added && track(70, detect: true) == .added && tracking.goingUp == up,
+      "detect first movement up=\(up)")
+    check(track(150) == .added && track(110) == .still && track(30) == .still
+      && tracking.rewind == 120, "reverse scroll tracks position")
+    let expected = page.cropping(to: CGRect(x: 0, y: up ? 370 : 0, width: 128, height: 230))!
+    check(png(tracking.output(trim: tracking.rewind)!) == png(expected)
+      && tracking.output(trim: 0)?.height == 350, "trim and undo preserve pixels")
+    check(track(100) == .still && track(180) == .added && tracking.rewind == 0
+      && tracking.height == 380, "return through frontier without duplicating rows")
+    let thumb = tracking.thumbnail(maxWidth: 288, maxHeight: 600)!
+    check(thumb.height == 600 && thumb.width == 202, "sidebar preview preserves aspect")
+  }
   var pace = ScrollPacer()
   check(
     pace.observe(.added, at: 0) == .wait && pace.observe(.still, at: 0.1) == .wait
@@ -584,6 +606,24 @@ func runChecks() {
   sample.choose(.select)
   pump()
   let oldFrame = sample.window.frame
+  sample.captureArea = RepeatArea(display: "test", size: CGSize(width: 1600, height: 900),
+    scale: 1, rect: CGRect(x: 100, y: 100, width: 960, height: 520))
+  sample.layout()
+  let bounds = sample.window.convertToScreen(sample.canvas.frame)
+  check(abs(sample.dimensions.frame.minX - bounds.minX) <= 1
+    && abs(sample.switches.frame.maxX - bounds.maxX) <= 1
+    && !sample.dimensions.frame.intersects(sample.switches.frame), "left dimensions and right capture actions")
+  if let bar = sample.switches.contentView { capture(bar, "capture-actions") }
+  let token = UUID()
+  sample.recaptureID = token
+  sample.window.orderOut(nil)
+  sample.resumeCapture(UUID())
+  check(!sample.window.isVisible, "stale capture cannot restore editor")
+  sample.resumeCapture(token)
+  check(sample.window.isVisible && sample.recaptureID == nil, "cancel restores original editor")
+  sample.captureArea = nil
+  sample.layout()
+  check(!sample.switches.isVisible, "no screen actions for imported images")
   func windowMouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
     NSEvent.mouseEvent(
       with: type, location: CGPoint(x: x, y: 80), modifierFlags: [], timestamp: 0,

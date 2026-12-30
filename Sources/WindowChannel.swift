@@ -9,6 +9,7 @@ struct WindowRequest: Codable {
   var name: String?
   var area: RepeatArea?
   var sheet: Sheet?
+  var replacing: UUID?
   var pixels: WindowPixels?
 }
 
@@ -95,6 +96,8 @@ enum WindowMessage: Codable {
   case open(WindowRequest)
   case accepted(UUID, Bool)
   case settings(String)
+  case recapture(UUID, RepeatArea, Bool)
+  case resumeCapture(UUID)
   case invoke(Int)
   case invoked
   case state(WindowState)

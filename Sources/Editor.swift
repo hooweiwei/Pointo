@@ -377,6 +377,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   let paletteWindow = ToolPanel(
     contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
     defer: false)
+  var recaptureID: UUID?
+  let switches = NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
+    backing: .buffered, defer: false)
   let dimensions = NSPanel(
     contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
     defer: false)
@@ -557,13 +560,14 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     outline.frame = container.bounds
     outline.owner = self
     container.addSubview(outline)
-    for p in [paletteWindow, dimensions, glow] { configurePanel(p) }
+    for p in [paletteWindow, dimensions, switches, glow] { configurePanel(p) }
     glow.hasShadow = false
     glow.ignoresMouseEvents = true
     glow.contentView = AnnotationGlow(image: cg)
     paletteWindow.hasShadow = false
     dimensions.contentView = ExportBadge(owner: self)
     updateDimensions()
+    switches.becomesKeyOnlyIfNeeded = true
     paletteWindow.becomesKeyOnlyIfNeeded = true
     hosting = NSHostingView(rootView: Bar(editor: self))
     paletteWindow.contentView = hosting
@@ -653,7 +657,8 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     let visible = screenRect
     let compact = Bar.compact(
       width: visible.width, pinned: Flows.shared.items.filter { $0.pinned }.count)
-    let placement = AnnotationLayout(screen: visible, compact: compact).position(window.frame)
+    let placement = AnnotationLayout(screen: visible, compact: compact)
+      .position(window.frame, preferBelow: captureArea != nil)
     if placement.frame.origin != window.frame.origin {
       window.setFrameOrigin(placement.frame.origin)
     }
@@ -667,8 +672,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
     if let tag = dimensions.contentView?.fittingSize {
       let y = placement.below ? frame.maxY + 5 : frame.minY - tag.height - 5
-      dimensions.setFrame(
-        CGRect(origin: CGPoint(x: left(tag.width), y: y), size: tag), display: true)
+      let x = max(visible.minX, min(image.minX, visible.maxX - tag.width - (captureArea == nil ? 0 : 65)))
+      let badge = CGRect(origin: CGPoint(x: x, y: y), size: tag)
+      dimensions.setFrame(badge, display: true)
+      layoutRecapture(image: image, badge: badge, visible: visible)
     }
     let y =
       placement.below
@@ -1191,6 +1198,11 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       mutate { $0.moveGroup(selected, from: old, by: d, within: extent) }
     default:
       let k = chord(e)
+      if (k == "F" || k == "S"), captureArea != nil, !settings.keys.values.contains(k),
+        desktopPicker == nil, typing == nil {
+        recapture(scroll: k == "S")
+        return true
+      }
       let fixed = ["⌘Z": "撤销", "⇧⌘Z": "重做", "⌘C": "拷贝图片", "⌘S": "保存", "⌘W": "关闭"]
       guard
         let n = fixed[k] ?? editorCommands.first(where: { !k.isEmpty && settings.keys[$0] == k })
@@ -1283,6 +1295,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     window.removeChildWindow(glow)
     glow.orderOut(nil)
     window.removeChildWindow(paletteWindow)
+    if switches.parent != nil { window.removeChildWindow(switches) }
+    switches.orderOut(nil)
+    switches.contentView = nil
     window.removeChildWindow(dimensions)
     dimensions.orderOut(nil)
     paletteWindow.contentView = nil
