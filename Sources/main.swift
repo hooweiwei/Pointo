@@ -114,7 +114,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         ?? NSImage(systemSymbolName: "scope", accessibilityDescription: "Pointo")
       logo?.isTemplate = true
       item.button?.image = logo
-      item.button?.toolTip = "Pointo"
+      item.button?.toolTip = "Pointo · 拖入一张图片开始标注"
+      if let button = item.button { _ = ImageDropView(button: button) }
       item.isVisible = !prefs.hidden
       let menu = NSMenu()
       menu.delegate = self

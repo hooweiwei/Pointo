@@ -244,8 +244,8 @@ struct Mark: Codable, Equatable {
       let s = (str as NSString).size(withAttributes: attrs)
       var origin = center.offset(-s.width / 2, -s.height / 2)
       if bg {
-        origin.x = max(7, min(bounds.width - s.width - 7, origin.x))
-        origin.y = max(4, min(bounds.height - s.height - 4, origin.y))
+        origin.x = max(bounds.minX + 7, min(bounds.maxX - s.width - 7, origin.x))
+        origin.y = max(bounds.minY + 4, min(bounds.maxY - s.height - 4, origin.y))
         NSColor.black.withAlphaComponent(0.92).setFill()
         NSBezierPath(
           roundedRect: CGRect(origin: origin, size: s).insetBy(dx: -7, dy: -4), xRadius: 5,
@@ -311,8 +311,8 @@ struct Mark: Codable, Equatable {
           label(
             "\(Int(d.rounded()))px",
             mid.offset(
-              horizontal ? 0 : (mid.x > bounds.width - 110 ? -62 : 62),
-              horizontal ? (mid.y < 50 ? 30 : -30) : 0), 20, .white, true)
+              horizontal ? 0 : (mid.x > bounds.maxX - 110 ? -62 : 62),
+              horizontal ? (mid.y < bounds.minY + 50 ? 30 : -30) : 0), 20, .white, true)
         }
       }
     case .number:
@@ -326,6 +326,7 @@ struct Mark: Codable, Equatable {
 }
 struct Sheet: Codable, Equatable {
   var crop: CGRect?
+  var marginFill: CanvasFill?
   var marks: [Mark] = []
   var next = 1
   mutating func moveGroup(
@@ -444,7 +445,7 @@ final class Renderer {
     self.image = image
     bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
   }
-  func paint(_ marks: [Mark]) {
+  func paint(_ marks: [Mark], canvas: CGRect? = nil) {
     guard let cg = NSGraphicsContext.current?.cgContext else { return }
     func draw(_ bitmap: CGImage, in rect: CGRect) {
       cg.saveGState()
@@ -496,7 +497,7 @@ final class Renderer {
       path.lineWidth = m.style.width
       path.stroke()
     }
-    for m in marks where !m.tool.isMask && m.tool != .lens { m.draw(in: bounds) }
+    for m in marks where !m.tool.isMask && m.tool != .lens { m.draw(in: canvas ?? bounds) }
     // Always cover the entire pixel, even at fractional drag coordinates.
     for m in marks where m.tool == .redact {
       cg.saveGState()
@@ -512,7 +513,8 @@ final class Renderer {
     return composite(marks, in: bounds)
   }
 
-  func composite(_ marks: [Mark], in rect: CGRect) -> CGImage? {
+  func composite(_ marks: [Mark], in rect: CGRect, fill: CanvasFill = .solid("#FFFFFF"),
+    canvas: CGRect? = nil) -> CGImage? {
     guard
       let c = CGContext(
         data: nil, width: Int(rect.width), height: Int(rect.height), bitsPerComponent: 8,
@@ -524,7 +526,8 @@ final class Renderer {
     c.scaleBy(x: 1, y: -1)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-    paint(marks)
+    paintMargins(rect, fill: fill)
+    paint(marks, canvas: canvas ?? bounds.union(rect))
     NSGraphicsContext.restoreGraphicsState()
     return c.makeImage()
   }

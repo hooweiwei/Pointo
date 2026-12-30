@@ -276,10 +276,21 @@ struct Bar: View {
       chip("\(Int((editor.zoom*100).rounded()))%") { editor.setZoom(1) }.help("适应画布 ⌘0")
       chip("＋") { editor.setZoom(editor.zoom * 1.25) }.help("放大 ⌘+")
       divider
-      Text("拖空白处移动窗口 · ⇧ 多选 · 放大后空格拖动平移").font(.system(size: 11)).padding(.horizontal, 6)
+      if editor.expanded {
+        Text("扩展区").font(.system(size: 11))
+        ForEach(["#FFFFFF", "#000000"], id: \.self) { hex in
+          Button { editor.changeFill(.solid(hex)) } label: {
+            dot(hex, editor.canvasFill == .solid(hex))
+          }.buttonStyle(.plain).help(hex == "#FFFFFF" ? "白色" : "黑色")
+        }
+        chip("透明", editor.canvasFill == .transparent) { editor.changeFill(.transparent) }
+        chip("自定义…") { editor.chooseMarginColor() }
+      } else {
+        Text("向外拖手柄扩展画布 · 拖空白处移动窗口 · ⇧ 多选").font(.system(size: 11)).padding(.horizontal, 6)
+      }
       if editor.sheet.crop != nil {
         divider
-        chip("还原裁剪") { editor.setCrop(editor.renderer.bounds) }
+        chip(editor.expanded ? "恢复原图范围" : "还原裁剪") { editor.setCrop(editor.renderer.bounds) }
       }
     } else if kind.isMask {
       ForEach([Tool.blur, .mosaic, .redact], id: \.self) { t in

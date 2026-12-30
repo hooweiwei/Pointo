@@ -78,6 +78,80 @@ func runChecks() {
   base.fill(CGRect(x: 0, y: 400, width: 60, height: 120))
   let original = base.makeImage()!
   do {
+    let edit = Editor(original)
+    edit.choose(.select)
+    let p = CGPoint(x: 90, y: 90)
+    var marks: [Mark] = []
+    for i in 0..<5 {
+      let pt = p.offset(CGFloat(i * 80), 0)
+      marks.append(Mark(tool: .number, style: Style(), a: pt, b: pt, number: i + 1))
+    }
+    let initial = Sheet(marks: marks, next: 6)
+    edit.sheet = initial
+    edit.selected = [2, 1]
+    func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) {
+      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+        windowNumber: edit.window.windowNumber, context: nil, characters: "",
+        charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+      check(edit.handle(event), "mark command \(code)")
+    }
+    key(30)
+    check(edit.sheet.marks.map(\.number) == [1,4,2,3,5] && edit.selected == [3,2], "move block up")
+    key(33)
+    check(edit.sheet == initial, "move block down")
+    key(30, [.command, .shift])
+    check(edit.sheet.marks.map(\.number) == [1,4,5,2,3], "bring selection to front")
+    key(33, [.command, .shift])
+    check(edit.sheet.marks.map(\.number) == [2,3,1,4,5], "send selection to back")
+    edit.action("撤销")
+    edit.action("撤销")
+    edit.selected = [2, 1]
+    key(2)
+    check(edit.selected == [6,5] && edit.sheet.marks.map(\.number) == Array(1...7)
+      && edit.sheet.next == 8 && edit.sheet.marks[5].a != marks[1].a, "duplicate group and advance counter")
+    edit.action("撤销")
+    check(edit.sheet == initial, "undo duplication restores next number")
+    edit.selected = [0, 2]
+    edit.down(p, double: false, copying: true)
+    edit.endDrag()
+    check(edit.sheet == initial, "option click without drag")
+    edit.down(p, double: false, copying: true)
+    edit.drag(p.offset(10, 10), shift: false)
+    key(53, [])
+    check(edit.sheet == initial && edit.selected == [0,2], "escape restores original selection")
+    edit.down(p, double: false, copying: true)
+    edit.drag(p.offset(10, 10), shift: false)
+    edit.drag(p.offset(50, 60), shift: false)
+    edit.endDrag()
+    check(edit.sheet.marks.count == 7 && edit.sheet.marks[6].a == marks[2].a.offset(50,60)
+      && edit.sheet.marks[0] == marks[0], "option drag creates exactly one group")
+    edit.action("撤销")
+    check(edit.sheet == initial, "option drag is one history step")
+    edit.action("重做")
+    check(edit.sheet.marks.count == 7, "redo option drag")
+    let cover = Mark(tool: .redact, style: Style(), a: p, b: p.offset(50,50))
+    edit.sheet = Sheet(marks: [cover, marks[0]])
+    check(edit.markMenu(at: p)?.items.count == 6 && edit.selection == 0, "context menu hits top privacy cover")
+    edit.performMarkAction(.back)
+    check(edit.sheet.marks.first == cover, "cannot send redaction behind other content")
+    edit.close(restoreFocus: false)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    try! png(original)!.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    board.writeObjects([url as NSURL])
+    check(ImageDropView.accepts(board) && ImageDropView.fileURLs(board) == [url], "accept one Finder image")
+    board.clearContents()
+    board.writeObjects([url as NSURL, url.appendingPathExtension("png") as NSURL])
+    check(!ImageDropView.accepts(board), "reject multiple files")
+    board.clearContents()
+    board.setData(png(original), forType: .png)
+    check(ImageDropView.accepts(board), "accept dragged bitmap")
+    check(controller.importImage([url]) && controller.editor?.source == url, "open imported file in editor")
+    controller.editor?.close(restoreFocus: false)
+  }
+  do {
     var pair = [Int32](repeating: -1, count: 2)
     check(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "window socket pair")
     var packet: WindowPacket?
@@ -856,6 +930,71 @@ func runChecks() {
       with: type, location: neat.outline.convert(point, to: nil), modifierFlags: [],
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: neat.window.windowNumber,
       context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+  do {
+    let baseSheet = neat.sheet
+    let oldFrame = neat.canvas.frame
+    for i in 0..<8 {
+      let outside = neat.resizedCrop(neat.renderer.bounds, handle: i, dx: i < 5 ? -25 : 25,
+        dy: [0,3,5].contains(i) ? -20 : 20)
+      check(outside.contains(neat.renderer.bounds) && outside != neat.renderer.bounds,
+        "outward handle \(i)")
+    }
+    let wide = neat.resizedCrop(neat.renderer.bounds, handle: 7, dx: 2000, dy: 1000)
+    check(wide.width == 2960 && wide.height == 1520, "extend beyond original dimensions")
+    let huge = neat.resizedCrop(neat.renderer.bounds, handle: 0, dx: -50000, dy: -50000)
+    check(huge.width * huge.height <= 48_000_000 && huge.contains(neat.renderer.bounds),
+      "large expansion respects pixel budget")
+    let start = neat.outline.nodes[0]
+    let corner = start.offset(-80 * neat.scale, -60 * neat.scale)
+    neat.outline.mouseDown(with: cropMouse(.leftMouseDown, start))
+    neat.outline.mouseDragged(with: cropMouse(.leftMouseDragged, corner))
+    check(neat.expanded && neat.imagePoint(neat.pan) == .zero, "live top left expansion")
+    neat.outline.finishCrop(cancel: true)
+    check(neat.sheet == baseSheet && neat.canvas.frame == oldFrame, "cancel extension")
+    neat.outline.mouseDown(with: cropMouse(.leftMouseDown, start))
+    neat.outline.mouseDragged(with: cropMouse(.leftMouseDragged, corner))
+    neat.outline.mouseUp(with: cropMouse(.leftMouseUp, corner))
+    let expanded = neat.output()!
+    check(expanded.width == 1040 && expanded.height == 580 && pixel(expanded, 20, 20).hex == "#FFFFFF"
+      && pixel(expanded, 280, 230).hex == "#333333" && neat.sheet.marks == baseSheet.marks,
+      "white margins preserve source and privacy geometry")
+    check(RepeatArea.last == area, "extension never expands repeat capture")
+    neat.changeFill(.solid("#171C22"))
+    check(pixel(neat.output()!, 10, 10).hex == "#171C22", "custom margin color")
+    neat.changeFill(.transparent)
+    let bitmap = NSBitmapImageRep(data: png(neat.output()!)!)!.cgImage!
+    check(sampleRGB(bitmap, x: 20, y: 20) == nil, "transparent PNG margin")
+    neat.action("撤销")
+    check(neat.canvasFill == .solid("#171C22"), "undo transparent margin")
+    neat.choose(.picker)
+    neat.sample(CGPoint(x: -30, y: -25), lock: true)
+    check(neat.sampled?.hex == "#171C22", "pick negative margin coordinates")
+    neat.choose(.text)
+    neat.down(CGPoint(x: -65, y: -50), double: false)
+    neat.typing?.string = "Note"
+    neat.finishText(true)
+    check(neat.sheet.marks.last!.a.x < 0 && neat.sheet.marks.last!.a.y < 0, "write in margin")
+    neat.setZoom(2)
+    neat.setZoom(1)
+    check(neat.imagePoint(.zero) == neat.cropRect.origin, "zoom resets to extended origin")
+    let roundTrip = try! JSONDecoder().decode(Sheet.self, from: JSONEncoder().encode(neat.sheet))
+    check(roundTrip == neat.sheet, "extended draft round trip")
+    neat.setCrop(neat.renderer.bounds)
+    check(!neat.expanded && neat.sheet.marginFill == nil && neat.canvas.frame == oldFrame,
+      "restore original extent")
+    neat.action("撤销")
+    check(neat.sheet == roundTrip, "restore margins with undo")
+    neat.action("撤销")
+    neat.action("撤销")
+    neat.action("撤销")
+    check(neat.sheet == baseSheet, "undo original expansion")
+    neat.setCrop(CGRect(x: 80, y: 50, width: 1000, height: 530))
+    neat.changeFill(.solid("#000000"))
+    check(pixel(neat.output()!, 999, 529).hex == "#000000" && pixel(neat.output()!, 120, 120).hex == "#333333",
+      "mixed crop and bottom right extension")
+    neat.action("撤销")
+    neat.action("撤销")
   }
   let end = grip.offset(40 * neat.scale, 30 * neat.scale)
   neat.outline.mouseDown(with: cropMouse(.leftMouseDown, grip))

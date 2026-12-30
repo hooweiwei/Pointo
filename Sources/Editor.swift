@@ -64,7 +64,7 @@ final class ScreenshotOutline: NSView {
   weak var owner: Editor?
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  private var drag: (point: CGPoint, rect: CGRect, handle: Int)?
+  private var drag: (point: CGPoint, rect: CGRect, handle: Int, scale: CGFloat)?
   var cropping: Bool { drag != nil }
 
   var border: CGRect {
@@ -118,8 +118,8 @@ final class ScreenshotOutline: NSView {
   {
     if handle == 8 {
       return rect.offsetBy(
-        dx: max(-rect.minX, min(dx, limit.maxX - rect.maxX)),
-        dy: max(-rect.minY, min(dy, limit.maxY - rect.maxY)))
+        dx: max(limit.minX - rect.minX, min(dx, limit.maxX - rect.maxX)),
+        dy: max(limit.minY - rect.minY, min(dy, limit.maxY - rect.maxY)))
     }
     var left = rect.minX
     var right = rect.maxX
@@ -127,10 +127,10 @@ final class ScreenshotOutline: NSView {
     var bottom = rect.maxY
     let w = min(4, limit.width)
     let h = min(4, limit.height)
-    if handle <= 2 { left = max(0, min(left + dx, right - w)) }
-    if handle >= 5 { right = min(limit.width, max(right + dx, left + w)) }
-    if [0, 3, 5].contains(handle) { top = max(0, min(top + dy, bottom - h)) }
-    if [2, 4, 7].contains(handle) { bottom = min(limit.height, max(bottom + dy, top + h)) }
+    if handle <= 2 { left = max(limit.minX, min(left + dx, right - w)) }
+    if handle >= 5 { right = min(limit.maxX, max(right + dx, left + w)) }
+    if [0, 3, 5].contains(handle) { top = max(limit.minY, min(top + dy, bottom - h)) }
+    if [2, 4, 7].contains(handle) { bottom = min(limit.maxY, max(bottom + dy, top + h)) }
     return CGRect(x: left, y: top, width: right - left, height: bottom - top)
   }
   override func mouseDown(with event: NSEvent) {
@@ -144,17 +144,20 @@ final class ScreenshotOutline: NSView {
       owner.setCrop(owner.renderer.bounds)
       return
     }
-    drag = (p, owner.cropRect, i)
+    drag = (owner.window.convertPoint(toScreen: event.locationInWindow), owner.cropRect, i, owner.scale)
     owner.refresh()
   }
   override func mouseDragged(with event: NSEvent) {
     guard let owner, let drag else { return }
-    let p = convert(event.locationInWindow, from: nil)
-    let rect = Self.adjusted(
-      drag.rect, handle: drag.handle, dx: ((p.x - drag.point.x) / owner.scale).rounded(),
-      dy: ((p.y - drag.point.y) / owner.scale).rounded(), within: owner.renderer.bounds)
+    // The window moves as its top and left edges grow. Measure in screen coordinates.
+    let p = owner.window.convertPoint(toScreen: event.locationInWindow)
+    let rect = owner.resizedCrop(
+      drag.rect, handle: drag.handle, dx: ((p.x - drag.point.x) / drag.scale).rounded(),
+      dy: ((drag.point.y - p.y) / drag.scale).rounded())
     if rect != owner.cropRect {
       owner.history.sheet.crop = rect == owner.renderer.bounds ? nil : rect
+      owner.fitCanvasExtent()
+      owner.canvas.needsDisplay = true
       owner.updateDimensions()
       needsDisplay = true
     }
@@ -164,7 +167,14 @@ final class ScreenshotOutline: NSView {
     self.drag = nil
     let final = owner.cropRect
     owner.history.sheet.crop = drag.rect == owner.renderer.bounds ? nil : drag.rect
-    owner.setCrop(cancel ? drag.rect : final)
+    if cancel || final == drag.rect {
+      owner.fitCanvasExtent()
+      owner.updateDimensions()
+      owner.refresh()
+      needsDisplay = true
+    } else {
+      owner.setCrop(final)
+    }
   }
   override func mouseUp(with event: NSEvent) { finishCrop(cancel: false) }
   // A transparent bitmap the size of a Retina screen is expensive even when
@@ -233,7 +243,8 @@ final class Canvas: NSView {
     ctx.scaleBy(x: o.scale, y: o.scale)
     var marks = o.sheet.marks
     if let editing = o.editingIndex, marks.indices.contains(editing) { marks.remove(at: editing) }
-    o.renderer.paint(marks)
+    o.renderer.paintMargins(o.cropRect, fill: o.canvasFill, preview: true)
+    o.renderer.paint(marks, canvas: o.canvasExtent)
     for i in o.selected where o.sheet.marks.indices.contains(i) {
       let mark = o.sheet.marks[i]
       let r = mark.selectionFrame(scale: o.scale)
@@ -306,6 +317,7 @@ final class Canvas: NSView {
       owner.moveView(owner.pan.offset(e.scrollingDeltaX, e.scrollingDeltaY))
     }
   }
+  override func menu(for event: NSEvent) -> NSMenu? { owner?.markMenu(at: point(event)) }
   override func mouseDown(with e: NSEvent) {
     windowGrip = nil
     panStart = nil
@@ -320,7 +332,8 @@ final class Canvas: NSView {
       return
     }
     let wasTyping = owner.typing != nil
-    owner.down(point(e), double: e.clickCount > 1, additive: additive)
+    owner.down(point(e), double: e.clickCount > 1, additive: additive,
+               copying: e.modifierFlags.contains(.option))
     if owner.tool == .select, !wasTyping, !additive, owner.selection == nil, owner.typing == nil {
       windowGrip = e.locationInWindow
     }
@@ -379,7 +392,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     return panel
   }
   let source: URL?, name: String
-  let fitScale: CGFloat
+  private let initialScale: CGFloat
+  private var displayedExtent: CGRect
+  private(set) var fitScale: CGFloat
   private(set) var zoom: CGFloat = 1
   private(set) var pan: CGPoint = .zero
   var scale: CGFloat { fitScale * zoom }
@@ -390,9 +405,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     guard before == nil, !outline.cropping, typing == nil else { return }
     let b = canvas.bounds
     let image = cropRect.applying(CGAffineTransform(scaleX: scale, y: scale))
+    let extent = canvasExtent.applying(CGAffineTransform(scaleX: scale, y: scale))
     pan = CGPoint(
-      x: min(0, b.width - image.minX - 1, max(point.x, b.width * (1 - zoom), 1 - image.maxX)),
-      y: min(0, b.height - image.minY - 1, max(point.y, b.height * (1 - zoom), 1 - image.maxY)))
+      x: min(-extent.minX, b.width - image.minX - 1, max(point.x, b.width - extent.maxX, 1 - image.maxX)),
+      y: min(-extent.minY, b.height - image.minY - 1, max(point.y, b.height - extent.maxY, 1 - image.maxY)))
     canvas.needsDisplay = true
     outline.needsDisplay = true
     window.invalidateCursorRects(for: outline)
@@ -461,7 +477,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   var hosting: NSHostingView<Bar>?
   var screenRect: CGRect { window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame }
   var settings: Preferences { Preferences.shared }
-  var dirty: Bool { sheet.marks != saved.marks || sheet.crop != saved.crop }
+  var dirty: Bool { sheet.marks != saved.marks || sheet.crop != saved.crop || sheet.marginFill != saved.marginFill }
   var kind: Tool {
     if textDraft != nil { return .text }
     if let i = selection, sheet.marks.indices.contains(i) { return sheet.marks[i].tool }
@@ -503,6 +519,8 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     let size = renderer.bounds.size
     let (frame, scale) = AnnotationLayout(screen: visible, compact: compact)
       .preview(pixels: size, anchor: anchor)
+    initialScale = scale
+    displayedExtent = renderer.bounds
     fitScale = scale
     let margin = ScreenshotOutline.margin
     window = KeyWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -550,13 +568,42 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     paletteWindow.contentView = hosting
     choose(settings.initial)
   }
+  // Preserve the on-screen position of the original's upper left pixel where possible.
+  func fitCanvasExtent() {
+    let extent = canvasExtent
+    guard extent != displayedExtent else { return }
+    let old = window.frame
+    let margin = ScreenshotOutline.margin
+    let visible = screenRect
+    let compact = Bar.compact(width: visible.width, pinned: Flows.shared.items.filter { $0.pinned }.count)
+    let layout = AnnotationLayout(screen: visible, compact: compact)
+    let maxHeight = visible.height - layout.belowSpace - AnnotationLayout.tagSpace - 2 * margin - 2
+    let next = min(initialScale, (visible.width - 2 * margin) / extent.width, max(1, maxHeight) / extent.height)
+    let offset = CGPoint(x: -extent.minX * next, y: -extent.minY * next)
+    let size = CGSize(width: extent.width * next, height: extent.height * next)
+    let frame = CGRect(x: old.minX + pan.x - offset.x,
+      y: old.maxY - pan.y + offset.y - size.height - 2 * margin,
+      width: size.width + 2 * margin, height: size.height + 2 * margin)
+    displayedExtent = extent
+    fitScale = next
+    zoom = 1
+    pan = offset
+    window.setFrame(layout.position(frame).frame, display: false)
+    canvas.frame = CGRect(origin: CGPoint(x: margin, y: margin), size: size)
+    outline.frame = window.contentView!.bounds
+    canvas.needsDisplay = true
+    outline.needsDisplay = true
+    self.layout()
+  }
+
   func setCrop(_ rect: CGRect) {
-    let next = rect.integral.intersection(renderer.bounds)
-    guard !next.isEmpty else { return }
+    let next = rect.integral
+    guard !next.isEmpty, next.intersects(renderer.bounds) else { return }
     selection = nil
     finishText(true)
     mutate { sheet in
       sheet.crop = next == renderer.bounds ? nil : next
+      if renderer.bounds.contains(next) { sheet.marginFill = nil }
       for i in sheet.marks.indices
       where sheet.marks[i].tool == .text && next.intersects(sheet.marks[i].box) {
         sheet.marks[i].fitText(in: next)
@@ -565,12 +612,15 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     cropChanged()
   }
   func cropChanged() {
+    fitCanvasExtent()
     moveView(pan)
     outline.needsDisplay = true
     window.invalidateCursorRects(for: outline)
     updateDimensions()
     if let captureArea, RepeatArea.last == (lastAppliedArea ?? captureArea) {
-      let updated = captureArea.cropped(cropRect, pixels: renderer.bounds.size)
+      let realPixels = cropRect.intersection(renderer.bounds)
+      guard !realPixels.isEmpty else { return }
+      let updated = captureArea.cropped(realPixels, pixels: renderer.bounds.size)
       if updated != RepeatArea.last {
         lastAppliedArea = updated
         RepeatArea.last = updated
@@ -681,6 +731,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   func customColor() {
     let p = NSColorPanel.shared
+    p.setTarget(nil)
     p.showsAlpha = false
     p.color = RGB(style.color).color
     p.setTarget(self)
@@ -708,16 +759,16 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     refreshToolbar()
   }
   func sample(_ p: CGPoint, lock: Bool) {
-    let x = min(max(0, Int(p.x)), renderer.image.width - 1)
-    let y = min(max(0, Int(p.y)), renderer.image.height - 1)
+    let x = min(max(Int(canvasExtent.minX), Int(floor(p.x))), Int(canvasExtent.maxX) - 1)
+    let y = min(max(Int(canvasExtent.minY), Int(floor(p.y))), Int(canvasExtent.maxY) - 1)
     if pixels == nil || !sampleRect.contains(CGPoint(x: x, y: y)) {
-      if sheet.marks.isEmpty {
+      if sheet.marks.isEmpty && !expanded {
         sampleRect = renderer.bounds
         pixels = renderer.image
       } else {
         sampleRect = CGRect(x: x - 64, y: y - 64, width: 128, height: 128).intersection(
-          renderer.bounds)
-        pixels = renderer.composite(sheet.marks, in: sampleRect)
+          canvasExtent)
+        pixels = renderer.composite(sheet.marks, in: sampleRect, fill: canvasFill, canvas: canvasExtent)
       }
     }
     guard let bitmap = pixels,
@@ -751,7 +802,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         height: size.height), display: true)
     if !loupe.isVisible { loupe.orderFrontRegardless() }
   }
-  func down(_ p: CGPoint, double: Bool, additive: Bool = false) {
+  private var copySource: [Int]?
+  private var copyBase: Sheet?
+  func down(_ p: CGPoint, double: Bool, additive: Bool = false, copying: Bool = false) {
     if before != nil { endDrag() }
     if typing != nil {
       finishText(true)
@@ -762,20 +815,24 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     // Only selection and inline text editing inspect existing marks.
     let hit =
       tool == .select || tool == .text
-      ? sheet.marks.indices.reversed().first { sheet.marks[$0].hit(p, 6 / scale) } : nil
+      ? sheet.topMark(at: p, tolerance: 6 / scale) : nil
     start = p
     if tool == .picker {
       sample(p, lock: true)
       return
     }
-    if let i = hit, sheet.marks[i].tool == .text, tool == .text || (tool == .select && double) {
+    if let i = hit, sheet.marks[i].tool == .text, tool == .text || (tool == .select && double && !copying) {
       start = sheet.marks[i].a
       beginText(i)
       return
     }
     if tool == .select {
       handleIndex = nil
-      if additive, let hit {
+      if copying, let hit {
+        if !selected.contains(hit) { selection = hit }
+        copySource = selected
+        before = sheet
+      } else if additive, let hit {
         if selected.contains(hit) { selected.removeAll { $0 == hit } } else { selected.append(hit) }
       } else {
         if selected.count == 1, let i = selection {
@@ -808,9 +865,19 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func drag(_ p: CGPoint, shift: Bool) {
     var dirty: CGRect?
     guard let original = before else { return }
-    if selected.count > 1 {
+    if let copySource {
+      if copyBase == nil {
+        guard p.distance(start) * scale >= 3 else { return }
+        selected = history.sheet.duplicate(copySource)
+        copyBase = sheet
+        refreshToolbar()
+      }
+      if let copyBase {
+        history.sheet.moveGroup(selected, from: copyBase, by: p.offset(-start.x, -start.y), within: canvasExtent)
+      }
+    } else if selected.count > 1 {
       history.sheet.moveGroup(
-        selected, from: original, by: p.offset(-start.x, -start.y), within: renderer.bounds)
+        selected, from: original, by: p.offset(-start.x, -start.y), within: canvasExtent)
     } else if let i = selection {
       var m = original.marks[i]
       if let h = handleIndex {
@@ -820,7 +887,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
           m.reshape(h, p)
         }
       } else {
-        m.move(p.x - start.x, p.y - start.y, in: renderer.bounds)
+        m.move(p.x - start.x, p.y - start.y, in: canvasExtent)
         if m.tool == .text { m.fitText(in: cropRect) }
       }
       history.sheet.marks[i] = m
@@ -869,6 +936,17 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func endDrag() {
     guard let old = before else { return }
     before = nil
+    if let copySource {
+      self.copySource = nil
+      copyBase = nil
+      if zip(copySource, selected).allSatisfy({ old.marks[$0.0].a == sheet.marks[$0.1].a }) {
+        sheet = old
+        selected = copySource
+      }
+      history.commit(old)
+      changed()
+      return
+    }
     handleIndex = nil
     if let m = selection.map({ sheet.marks[$0] }) ?? sheet.marks.last,
       (m.tool.isLine && m.a.distance(m.b) < 1)
@@ -996,7 +1074,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       changed()
     case "清除所有标记":
       selection = nil
-      mutate { $0 = Sheet(crop: $0.crop) }
+      mutate { $0 = Sheet(crop: $0.crop, marginFill: $0.marginFill) }
       notice("已清除所有标记 · ⌘Z 撤销")
     case "关闭": if confirm() { close() }
     case "拷贝并关闭": copy(true)
@@ -1025,6 +1103,13 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     if e.isARepeat && ![123, 124, 125, 126].contains(Int(e.keyCode)) { return true }
     if before != nil && e.keyCode != 53 { return true }
     if e.modifierFlags.contains(.command) {
+      let flags = e.modifierFlags.intersection([.command, .shift, .option, .control])
+      if let key = [2: "d", 33: "[", 30: "]"][Int(e.keyCode)],
+        let action = MarkAction.allCases.first(where: { $0.key == key && $0.flags == flags }),
+        selection != nil {
+        performMarkAction(action)
+        return true
+      }
       switch e.keyCode {
       case 24, 69:
         setZoom(zoom * 1.25)
@@ -1052,6 +1137,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       }
       if let old = before {
         before = nil
+        if let copySource { selected = copySource }
+        copySource = nil
+        copyBase = nil
         sheet = old
         changed()
       } else if selection != nil {
@@ -1074,11 +1162,12 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         let step: CGFloat = e.modifierFlags.contains(.shift) ? 10 : 1
         setCrop(
           ScreenshotOutline.adjusted(
-            cropRect, handle: 8, dx: d.x * step, dy: d.y * step, within: renderer.bounds))
+            cropRect, handle: 8, dx: d.x * step, dy: d.y * step, within: canvasExtent))
         return true
       }
       let old = sheet
-      mutate { $0.moveGroup(selected, from: old, by: d, within: renderer.bounds) }
+      let extent = canvasExtent
+      mutate { $0.moveGroup(selected, from: old, by: d, within: extent) }
     default:
       let k = chord(e)
       let fixed = ["⌘Z": "撤销", "⇧⌘Z": "重做", "⌘C": "拷贝图片", "⌘S": "保存", "⌘W": "关闭"]
@@ -1098,7 +1187,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     finishText(true)
     let result: CGImage?
     if let rect = sheet.crop {
-      result = renderer.composite(sheet.marks, in: rect)
+      result = renderer.composite(sheet.marks, in: rect, fill: canvasFill)
     } else {
       result = renderer.output(sheet.marks)
     }
