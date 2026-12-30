@@ -332,10 +332,10 @@ final class RegionSelector: NSObject, NSWindowDelegate {
 
 extension AppController {
   func capture(
-    long: Bool = false, fullScreen: Bool = false, repeating: Bool = false, delay: Int = 0
+    long: Bool = false, fullScreen: Bool = false, repeating: Bool = false, delay: Int = 0, chooseArea: Bool = false
   ) {
     guard ScreenAccess.shared.canCapture() else { return }
-    if repeating, let last = RepeatArea.last {
+    if repeating, !chooseArea, let last = RepeatArea.last {
       for screen in NSScreen.screens {
         guard
           let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]

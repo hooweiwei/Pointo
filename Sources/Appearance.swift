@@ -66,7 +66,7 @@ struct ThemeControls: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text("主题颜色")
+        Text("自定义强调色")
         Text(theme.name).foregroundStyle(.secondary)
         Spacer()
         Button("恢复默认") { prefs.theme = InterfaceTheme() }.controlSize(.small)
@@ -82,7 +82,7 @@ struct ThemeControls: View {
           custom
         }
       }.disabled(theme.followsSystem)
-      Text("应用于选区边框和工具栏，画笔颜色保持不变。").font(.caption).foregroundStyle(.secondary)
+      Text("用于截图选区边框和标注工具栏，不影响画笔颜色。").font(.caption).foregroundStyle(.secondary)
     }.padding(.vertical, 3)
   }
 }

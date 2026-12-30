@@ -14,6 +14,7 @@ let globalActions = [
 func commandLabel(_ name: String) -> String {
   switch name {
   case "截图并标注": return "框选或窗口截图"
+  case "固定": return "将图片置顶"
   case "全屏截图并标注": return "全屏截图"
   case "重复上次截图区域": return "重复截取上次区域"
   case "显示或隐藏全部贴图": return "显示或隐藏所有贴图"
@@ -143,6 +144,9 @@ final class Preferences: ObservableObject {
     defaults.set(keys, forKey: "keys")
     recording = nil
     warning = ""
+  }
+  var hasGlobalShortcut: Bool {
+    globalCommands.contains { keys[$0] != nil && !failures.contains($0) }
   }
   func install() {
     var spec = EventTypeSpec(

@@ -96,6 +96,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         {
           prefs.keys[globalCommands[0]] = "⇧⌘A"
           defaults.set(prefs.keys, forKey: "keys")
+        } else if !prefs.hasGlobalShortcut {
+          #if !WINDOW_SMOKE && !CHECKS
+          DispatchQueue.main.async {
+            if pointoAlert("设置常用快捷键？", "可为框选或窗口截图、标注剪贴板图片和图片置顶设置全局快捷键。也可以稍后在「设置 → 快捷键」中配置。", ["设置快捷键…", "稍后设置"]) == 0 {
+              self.settings(.keys)
+            }
+          }
+          #endif
         }
         defaults.set(true, forKey: "migrated")
       }
@@ -272,6 +280,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     command(11)
     if scrolling == nil { command(16) }
     command(12)
+    if RepeatArea.last != nil {
+      add("重新选择截图区域…", "viewfinder", 19)
+    }
     if delayTimer == nil {
       let parent = menu.addItem(withTitle: "延迟截图", action: nil, keyEquivalent: "")
       parent.setStatusSymbol("timer")
@@ -298,7 +309,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       add("恢复所有贴图的鼠标交互", "cursorarrow", 14)
     }
     menu.addItem(.separator())
-    if !globalCommands.contains(where: { prefs.keys[$0] != nil }) {
+    if !prefs.hasGlobalShortcut {
       add("设置快捷键…", "keyboard", 6)
     }
     add("设置…", "gearshape", 8, "⌘,")
@@ -372,6 +383,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     case 16: capture(long: true)
     case 11: capture(fullScreen: true)
     case 12: capture(repeating: true)
+    case 19: capture(repeating: true, chooseArea: true)
     case 1, 2:
       let pb = NSPasteboard.general
       let image =
@@ -405,7 +417,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       NSApp.activate(ignoringOtherApps: true)
       editor?.window.makeKeyAndOrderFront(nil)
     case 6: settings(.keys)
-    case 7: settings(.flows)
+    case 7:
+      settings(.extensions)
+      (prefsWindow?.contentView as? NSHostingView<SettingsView>)?.rootView.navigation.showFlows = true
     case 8: settings(.general)
     case 9: settings(.about)
     default: break

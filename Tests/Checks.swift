@@ -1399,6 +1399,10 @@ func runChecks() {
     "框选或窗口截图", "标注剪贴板图片", "打开图片并标注…", "全屏截图", "滚动长截图",
     "重复截取上次区域", "延迟截图", "将剪贴板图片置顶", "设置快捷键…", "设置…", "关于 Pointo", "退出 Pointo",
   ], "renamed menu retains actions")
+  RepeatArea.last = area
+  controller.menuNeedsUpdate(menu)
+  check(menu.item(withTag: 19)?.isEnabled == true, "reselect existing area")
+  RepeatArea.last = nil
   pref.autoRepeat = true
   controller.delayTimer = Timer(timeInterval: 5, repeats: false) { _ in }
   controller.menuNeedsUpdate(menu)
@@ -1751,6 +1755,7 @@ func runChecks() {
     check(square, "square sidebar tiles and centered glyphs at \(window.frame.size)")
   }
   weak var settingsHost: NSView?
+  check(Page.allCases.map(\.rawValue) == ["通用","快捷键","标注与保存","扩展功能","关于"], "five categories")
   for page in Page.allCases {
     check(
       NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil) != nil,
@@ -1776,6 +1781,7 @@ func runChecks() {
     }
     w.appearance = nil
     pump()
+    let nav = (w.contentView as! NSHostingView<SettingsView>).rootView.navigation
     if page == .keys {
       func scrollArea(_ view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView, scroll.frame.width > 228 { return scroll }
@@ -1790,13 +1796,15 @@ func runChecks() {
         viewport.minX == 228 && viewport.size == CGSize(width: 612, height: 720)
           && scroll.contentInsets.top == SettingsWindow.headerHeight,
         "fixed sidebar and full-height scrolling detail under header")
-      check(document.frame.height > 2 * viewport.height, "continuous shortcuts list")
-      scroll.contentView.scroll(to: CGPoint(x: 0, y: 500))
+      let globalHeight = document.frame.height
+      pref.recording = globalCommands[0]
+      nav.keyTab = .tools
       pump()
+      check(pref.recording == nil && document.frame.height > globalHeight, "switching to tools ends recording")
       capture(w.contentView!, "editor-keys")
-      scroll.contentView.scroll(to: CGPoint(x: 0, y: document.frame.height - viewport.height))
+      nav.keyTab = .reference
       pump()
-      check(scroll.contentView.bounds.minY > viewport.height, "scroll to read-only reference")
+      check(document.frame.height > viewport.height, "scrollable fixed reference")
       capture(w.contentView!, "reference-keys")
       let original = w.frame
       for size in [w.minSize, CGSize(width: 940, height: 720)] {
@@ -1816,14 +1824,8 @@ func runChecks() {
       w.setFrame(original, display: true)
       pump()
     }
-    if [.flows, .style].contains(page) {
+    if page == .style {
       let popups = allPopups(w.contentView!)
-      if page == .flows {
-        check(
-          popups.count == 1 && popups[0].pullsDown
-            && abs(popups[0].frame.width - popups[0].attributedTitle.size().width - 38) <= 1,
-          "compact add shortcut menu")
-      } else {
         check(
           popups.count == 2
             && popups.allSatisfy {
@@ -1831,9 +1833,8 @@ func runChecks() {
             }, "right aligned annotation and save selections")
         let edges = popups.map { $0.convert($0.bounds, to: w.contentView!).maxX }
         check(edges.max()! - edges.min()! < 1, "aligned popup edges")
-      }
     }
-    if page == .language {
+    if page == .extensions {
       let menu = findPopup(w.contentView!)!
       check(
         menu.alignment == .right && abs(menu.frame.width - 140) <= 1,
@@ -1849,6 +1850,13 @@ func runChecks() {
         }
         check(RecognitionMode.current == mode, "persist " + mode.rawValue)
       }
+      controller.invoke(7)
+      pump()
+      let popups = allPopups(w.contentView!)
+      check(nav.showFlows && popups.count == 1 && popups[0].pullsDown
+        && abs(popups[0].frame.width - popups[0].attributedTitle.size().width - 38) <= 1,
+        "editor opens shortcut management")
+      capture(w.contentView!, "flows")
     }
     if page == .style {
       guard let popup = findPopup(w.contentView!) else {

@@ -39,7 +39,7 @@
 | 隐去内容 | 点「一键隐私遮挡」，在本机找出人脸、条码、邮箱和长号码，生成可编辑的实色遮挡。可能有遗漏，请核对图片和文件名。也可手动模糊或打马赛克。 |
 | 裁剪和导出 | 向内拖动手柄裁剪，向外拖动扩展画布。按 V 可选白色、黑色、透明或自定义扩展区颜色。双击边框恢复原图范围。拖出尺寸标签，即可把标注图存到 Finder。 |
 
-保存成功或把左上角尺寸标签拖到接收文件的应用后，标注窗口默认自动关闭。可在「标注与保存 → 完成操作后」分别关闭这两项行为。要调整选区边框和工具栏颜色，请前往「通用设置 → 外观」。
+保存成功或把左上角尺寸标签拖到接收文件的应用后，标注窗口默认自动关闭。可在「标注与保存 → 自动关闭标注窗口」分别关闭这两项行为。要调整选区边框和工具栏颜色，请前往「通用 → 外观」。
 
 在画布上按 **回车** 或点击拷贝按钮，拷贝成功后窗口自动关闭。**⌘C** 拷贝后保留窗口，**⌘S** 按裁剪范围另存原分辨率 PNG，**Esc** 取消或关闭。默认文件名形如 `Screenshot_20260628_143025.png`，可在「标注与保存」中[自定义命名模板](Docs/capture-workflow.md#文件命名)，粘贴时是否保留文件名取决于目标应用。
 
@@ -49,7 +49,7 @@
 
 | 功能 | 系统要求与处理方式 |
 | --- | --- |
-| 文字识别（OCR） | macOS 14.0 起，调用 [Apple Vision](https://developer.apple.com/documentation/vision/recognizing-text-in-images) 的 `VNRecognizeTextRequest`。在本机处理，可离线使用。在「设置 → 识别与翻译」中可选自动检测、简体中文优先或英语优先。 |
+| 文字识别（OCR） | macOS 14.0 起，调用 [Apple Vision](https://developer.apple.com/documentation/vision/recognizing-text-in-images) 的 `VNRecognizeTextRequest`。在本机处理，可离线使用。在「设置 → 扩展功能 → 识别与翻译」中可选自动检测、简体中文优先或英语优先。 |
 | 翻译浮层 | macOS 14.4 起，使用系统 Translation 框架的 `translationPresentation`。Pointo 只把选中文字或识别全文交给系统翻译，语言组合取决于 macOS 支持情况。 |
 | macOS 14.0–14.3 | 可正常 OCR。选中识别结果后右键，若系统菜单提供「翻译」即可使用。此版本没有应用内翻译浮层。 |
 
@@ -61,7 +61,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 - **滚动长截图**　手动或自动滚动时，侧边预览框标出当前画面。超长图自动显示当前位置附近的内容。截多了可往回滚并点「裁到这里」，也可以手动裁剪，完成前可撤销。[查看操作与长度限制](Docs/capture-workflow.md#滚动长截图)
 - **连续截图与标注**　框选一次，翻页后按快捷键，就能把同一位置连续保存为 PNG。使用时间、应用和窗口标题自动命名，详见[连续截图与标注指南](Docs/capture-workflow.md)。
 - **固定对照**　点「将剪贴板图片置顶」，让参考图浮在其他窗口上方，适合边改稿边对照。
-- **交给快捷指令**　在「设置 → 快捷指令」添加系统指令，最多固定三个。运行时传入带标注的 PNG，可接入自己的归档、转换等流程。
+- **交给快捷指令**　在「设置 → 扩展功能 → 快捷指令」添加系统指令，最多固定三个。运行时传入带标注的 PNG，可接入自己的归档、转换等流程。
 
 ## 轻量，不是少做功能
 
@@ -79,10 +79,10 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 ## 安装与第一张图
 
-| Mac 机型 | Pointo 1.6.6（Build 30） | 备用下载 |
+| Mac 机型 | Pointo 1.7.0（Build 31） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.6.6/Pointo-1.6.6-macOS-arm64.dmg)（5.2 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.6.6/Pointo-1.6.6-macOS-arm64.zip)（2.4 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.6.6/Pointo-1.6.6-macOS-x86_64.dmg)（5.3 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.6.6/Pointo-1.6.6-macOS-x86_64.zip)（2.4 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.7.0/Pointo-1.7.0-macOS-arm64.dmg)（5.3 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.7.0/Pointo-1.7.0-macOS-arm64.zip)（2.4 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v1.7.0/Pointo-1.7.0-macOS-x86_64.dmg)（5.3 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v1.7.0/Pointo-1.7.0-macOS-x86_64.zip)（2.5 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -90,7 +90,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.6.6)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v1.7.0)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 
@@ -123,7 +123,7 @@ Pointo 常驻菜单栏，隐藏图标后重新打开应用即可进入设置。�
 
 - **录屏（1.5.4 起）**　首次截图或点「立即授权」时，Pointo 向 macOS 请求权限。若系统弹出「录屏」窗口，请点「打开系统设置」，在「隐私与安全 → 录屏与系统录音」中打开 Pointo 的开关。点「拒绝」后，Pointo 不会再自动打开设置。若系统未弹窗或之前拒绝过，再次主动截图或点「立即授权」可查看图文引导，选择「打开系统权限页」。绿色圆点表示已授权，橙色表示未授权。
 - **更新后的录屏授权（1.5.3 起）**　从「应用程序」启动新版时，若旧版曾成功截图且当前权限检查未通过，Pointo 会在后台清理当前用户的 Pointo 录屏授权记录。已有权限有效时跳过，成功处理后同一版本不再清理。启动时不会弹窗或打开设置。首次截图需要重新授权时，先显示「更新后请重新确认录屏权限」图文引导。点「取消」不会请求系统授权。点「打开系统权限页」后，如果 macOS 弹出录屏提示，请选择「打开系统设置」并打开 Pointo 的开关。
-- **权限异常**　如果开关已打开但仍无法截图，请退出所有副本，从「应用程序」重新启动。仍有问题时，可在「通用设置 → 已打开开关？」点「重置权限…」。确认后仅清除当前用户对 Pointo 的录屏授权记录，再向 macOS 请求授权。
+- **权限异常**　如果开关已打开但仍无法截图，请退出所有副本，从「应用程序」重新启动。仍有问题时，可在「通用 → 已授权但仍无法截图？」点「重置权限…」。确认后仅清除当前用户对 Pointo 的录屏授权记录，再向 macOS 请求授权。
 - **自动滚动**　可能需要在「隐私与安全性 → 辅助功能」允许 Pointo 模拟滚动。手动滚动无需此权限。暂停自动滚动后仍会采集选区，点击完成或取消结束。
 - **快捷指令**　读取原生图标可能请求自动化权限。首次运行每条指令前会确认，后续点选即可执行。请检查指令自身是否联网或修改文件。
 - **临时文件**　为支持带文件名粘贴和拖出图片，拷贝或拖出时会在系统临时目录的 `Pointo-<uid>/Clipboard` 暂存 PNG。快捷指令的输入文件放在 `Runs` 下，运行结束后尝试删除。应用启动时尝试清理这两个目录内超过 24 小时的临时子目录。
