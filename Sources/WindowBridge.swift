@@ -245,6 +245,7 @@ final class WindowBridge {
   private func receiveChild(_ packet: WindowPacket) {
     let c = controller
     switch packet.message {
+    case .videoOptionsChanged: RecordingPreferences.shared.refresh()
     case .settings(let name):
       if let page = Page(rawValue: name) { c.settings(page) }
     case .resumeCapture(let id): c.editor?.resumeCapture(id)

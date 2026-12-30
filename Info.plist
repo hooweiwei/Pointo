@@ -32,11 +32,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.8.0</string>
+	<string>2.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>32</string>
+	<string>38</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>15.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
@@ -44,7 +44,9 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>用于区域截图并在本地标注，不上传任何内容。</string>
+	<string>用于选取屏幕内容进行截图、标注或录制视频。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>只在你开启麦克风录制时，将语音加入录屏。</string>
 	<key>PointoGitHubURL</key>
 	<string>https://github.com/hooweiwei/Pointo</string>
 	<key>PointoReleaseURL</key>

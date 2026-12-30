@@ -56,7 +56,7 @@ final class Flows: ObservableObject {
     try task.run()
     let data = args.first == "list" ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
     task.waitUntilExit()
-    guard task.terminationStatus == 0 else { throw Failure("快捷指令不可用或已取消，请检查权限和图片输入。") }
+    guard task.terminationStatus == 0 else { throw Failure("快捷指令不可用或已取消，请检查权限和输入文件。") }
     return String(decoding: data, as: UTF8.self)
   }
   private var catalogGeneration = 0

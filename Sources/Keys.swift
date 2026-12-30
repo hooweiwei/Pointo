@@ -12,6 +12,9 @@ let globalActions = [
   (title: "打开图片并标注", icon: "folder", tag: 3),
   (title: "继续编辑上次图片", icon: "clock.arrow.circlepath", tag: 13),
   (title: "返回当前标注窗口", icon: "pencil", tag: 5),
+  (title: "框选或窗口录屏", icon: "record.circle", tag: 60),
+  (title: "全屏录屏", icon: "display", tag: 61),
+  (title: "停止录屏并保存", icon: "stop.circle", tag: 62),
 ]
 // Titles stored in existing keyboard preferences remain stable across menu copy changes.
 func commandLabel(_ name: String) -> String {
@@ -120,7 +123,7 @@ final class Preferences: ObservableObject {
   @Published var hidden = defaults.bool(forKey: "hidden") {
     didSet {
       defaults.set(hidden, forKey: "hidden")
-      controller.status?.isVisible = !hidden
+      controller.status?.isVisible = !hidden || controller.video?.requiresStatus == true
       if hidden { for pin in controller.pins { pin.panel.ignoresMouseEvents = false } }
     }
   }

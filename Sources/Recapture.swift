@@ -132,7 +132,7 @@ extension AppController {
   }
 
   func recapture(_ id: UUID, area: RepeatArea, scroll: Bool) {
-    guard !capturing, scrolling == nil, selector == nil, delayTimer == nil else {
+    guard video == nil, !capturing, scrolling == nil, selector == nil, delayTimer == nil else {
       resumeCapture(id)
       return
     }

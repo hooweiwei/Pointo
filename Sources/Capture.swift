@@ -46,7 +46,7 @@ enum CaptureWindows {
   }
 
   static func filter(_ display: SCDisplay, content: SCShareableContent,
-    overlays: Set<CGWindowID> = []) -> SCContentFilter
+    overlays: Set<CGWindowID> = [], ink: CGWindowID? = nil) -> SCContentFilter
   {
     let processes = Set([getpid(), WindowBridge.shared.pid].compactMap { $0 })
     var own = content.applications.filter { processes.contains($0.processID) }
@@ -54,7 +54,7 @@ enum CaptureWindows {
       if let owner = window.owningApplication, processes.contains(owner.processID),
         !own.contains(where: { $0.processID == owner.processID }) { own.append(owner) }
     }
-    let id = settingsID
+    let exceptions = Set([settingsID, ink].compactMap { $0 })
     let mode = strategy(processes: processes, listed: Set(own.map(\.processID)), host: getpid(),
       panels: overlays, registered: Set(content.windows.map(\.windowID)))
     switch mode {
@@ -62,22 +62,22 @@ enum CaptureWindows {
       // The last resort for scrolling only. Never start an unfiltered capture.
       let others = content.applications.filter { !processes.contains($0.processID) }
       return SCContentFilter(display: display, including: others,
-        exceptingWindows: content.windows.filter { $0.windowID == id })
+        exceptingWindows: content.windows.filter { exceptions.contains($0.windowID) })
     case .applications:
       return SCContentFilter(display: display, excludingApplications: own,
-        exceptingWindows: content.windows.filter { $0.windowID == id })
+        exceptingWindows: content.windows.filter { exceptions.contains($0.windowID) })
     case .windows: break
     }
     // A hidden editor or a menu-only process may have no application entry at all.
     var owners = [CGWindowID: pid_t]()
     for window in content.windows { owners[window.windowID] = window.owningApplication?.processID }
     let ids = excludedIDs(known: overlays.union(overlayIDs()), owners: owners,
-      processes: processes, settings: id)
+      processes: processes, settings: settingsID).subtracting(exceptions)
     return SCContentFilter(display: display,
       excludingWindows: content.windows.filter { ids.contains($0.windowID) })
   }
 
-  @MainActor static func scrollingFilter(displayID: CGDirectDisplayID, panels: [NSPanel])
+  @MainActor static func scrollingFilter(displayID: CGDirectDisplayID, panels: [NSPanel], ink: CGWindowID? = nil)
     async throws -> (SCContentFilter, SCShareableContent)
   {
     let ids = Set(panels.compactMap { CGWindowID(exactly: $0.windowNumber) })
@@ -92,8 +92,12 @@ enum CaptureWindows {
       }
       let registered = Set(content.windows.map(\.windowID))
       let hasHost = content.applications.contains { $0.processID == getpid() }
+      if let ink, !registered.contains(ink) {
+        if attempt < 3 { continue }
+        throw Failure("无法载入录屏标注层，请重新选择录屏区域。")
+      }
       if attempt < 3 && !hasHost && !ids.isSubset(of: registered) { continue }
-      return (filter(display, content: content, overlays: ids), content)
+      return (filter(display, content: content, overlays: ids, ink: ink), content)
     }
     throw CancellationError()
   }
@@ -130,6 +134,7 @@ enum CaptureTarget {
 }
 
 final class SelectionView: NSView {
+  var recording = false
   var long = false
   var candidates: [SnapWindow] = []
   var snapping = false
@@ -182,14 +187,18 @@ final class SelectionView: NSView {
         NSColor.black.withAlphaComponent(0.35).setFill()
         path.fill()
       }
-      ScreenshotOutline.color.setStroke()
-      let border = NSBezierPath(rect: r)
-      border.lineWidth = 2
-      border.stroke()
+      if recording {
+        RecordingBorder.stroke(r, live: false)
+      } else {
+        ScreenshotOutline.color.setStroke()
+        let border = NSBezierPath(rect: r)
+        border.lineWidth = 2
+        border.stroke()
+      }
       let label =
         dragged
         ? "\(Int(r.width)) × \(Int(r.height))"
-        : (long ? "单击选窗口 · 拖动框选正文" : "单击截窗口 · 拖动框选") + " · 空格关闭吸附 · Esc 取消"
+        : (recording ? "单击录制窗口 · 拖动选择录屏区域" : long ? "单击选窗口 · 拖动框选正文" : "单击截窗口 · 拖动框选") + " · 空格关闭吸附 · Esc 取消"
       let attrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 12, weight: .medium),
         .foregroundColor: NSColor.white,
@@ -204,7 +213,7 @@ final class SelectionView: NSView {
       ).fill()
       (label as NSString).draw(at: pt, withAttributes: attrs)
     } else {
-      let label = (long ? "框选滚动正文" : "拖动框选") + (snapping ? " · 单击选窗口" : " · 空格开启窗口吸附") + " · Esc 取消"
+      let label = (recording ? "拖动选择录屏区域" : long ? "框选滚动正文" : "拖动框选") + (snapping ? " · 单击选窗口" : " · 空格开启窗口吸附") + " · Esc 取消"
       let attrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 14, weight: .medium),
         .foregroundColor: NSColor.white,
@@ -456,7 +465,7 @@ extension AppController {
         RepeatArea.last = area
         if automatic {
           do {
-            guard let folder else { throw Failure("请在标注与保存中选择自动保存文件夹。") }
+            guard let folder else { throw Failure("请在「截图 → 重复截图」中选择自动保存文件夹。") }
             let url = try await Task.detached(priority: .userInitiated) {
               try writeUniquePNG(image, name: name, directory: folder)
             }.value

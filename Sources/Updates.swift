@@ -203,7 +203,7 @@ final class UpdateChecker: ObservableObject {
 
     guard !testing, let update = staged, !installing, !checking, !downloading else { return }
     guard !controller.capturing, controller.selector == nil, controller.scrolling == nil,
-      controller.delayTimer == nil, !ScreenAccess.shared.resetting, Flows.shared.running == nil,
+      controller.video == nil, controller.delayTimer == nil, !ScreenAccess.shared.resetting, Flows.shared.running == nil,
       WindowBridge.shared.state?.busy != true
     else {
       message = "请完成当前操作后再重启。"
@@ -220,7 +220,7 @@ final class UpdateChecker: ObservableObject {
       do {
         try await Task.detached { try update.prepare() }.value
         guard !controller.capturing, controller.selector == nil, controller.scrolling == nil,
-          controller.delayTimer == nil, !ScreenAccess.shared.resetting
+          controller.video == nil, controller.delayTimer == nil, !ScreenAccess.shared.resetting
         else {
           postponeRestart()
           return
@@ -327,10 +327,10 @@ final class UpdateChecker: ObservableObject {
         if background, automatic, available != nil, controller.selector == nil,
           controller.scrolling == nil, controller.editor == nil,
           WindowBridge.shared.state?.editor != true, !controller.capturing,
-          controller.delayTimer == nil, defaults.string(forKey: "updateNotified") != version
+          controller.video == nil, controller.delayTimer == nil, defaults.string(forKey: "updateNotified") != version
         {
           defaults.set(version, forKey: "updateNotified")
-          notice("Pointo \(version) 已发布 · 在「关于」中查看")
+          notice("Pointo \(version) 已发布 · 在「关于 Pointo」中查看")
         }
       } catch {
         message = (error as? Failure)?.message ?? "无法获取版本信息，请稍后重试。"

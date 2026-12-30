@@ -887,10 +887,39 @@ func runChecks() {
   check(MainGlyph.allCases.filter(\.grouped) == [.line, .shape, .mask], "group indicators")
   check(MainGlyph.pin.image !== ToolbarImages.load("pin"), "family-specific image cache")
   check(
-    Bar.compact(width: 698, pinned: 0) && !Bar.compact(width: 699, pinned: 0)
+    Bar.compact(width: 714, pinned: 0) && !Bar.compact(width: 715, pinned: 0)
       && Bar.compact(width: 750, pinned: 3), "compact layout accounts for pinned actions")
-  check(e.hosting!.fittingSize.width == 647 + 52, "main toolbar width with shadow")
+  check(e.hosting!.fittingSize.width == 663 + 52, "main toolbar width with shadow")
   capture(e.hosting!, "bar")
+  func verifyGrip(_ panel: NSWindow, refresh: () -> Void) {
+    func find(_ view: NSView) -> ToolbarGrip.Handle? {
+      if let grip = view as? ToolbarGrip.Handle { return grip }
+      for child in view.subviews { if let grip = find(child) { return grip } }
+      return nil
+    }
+    guard let grip = find(panel.contentView!) else { check(false, "toolbar grip installed"); return }
+    let original = panel.frame
+    let midpoint = panel.screen!.visibleFrame
+    let p = grip.convert(CGPoint(x: 8, y: 16), to: nil)
+    func send(_ type: NSEvent.EventType, at location: CGPoint, count: Int = 1) {
+      let event = NSEvent.mouseEvent(with:type,location:location,modifierFlags:[],timestamp:0,
+        windowNumber:panel.windowNumber,context:nil,eventNumber:0,clickCount:count,pressure:1)!
+      switch type {
+      case .leftMouseDown: grip.mouseDown(with:event)
+      case .leftMouseDragged: grip.mouseDragged(with:event)
+      default: grip.mouseUp(with:event)
+      }
+    }
+    let delta: CGFloat = original.midY < midpoint.midY ? 35 : -35
+    send(.leftMouseDown,at:p)
+    send(.leftMouseDragged,at:CGPoint(x:p.x,y:p.y+delta))
+    send(.leftMouseUp,at:p)
+    refresh()
+    check(abs(panel.frame.minY-original.minY-delta) < 1, "dragged toolbar survives layout")
+    send(.leftMouseDown,at:p,count:2)
+    check(panel.frame == original, "double click restores toolbar placement")
+  }
+  verifyGrip(e.paletteWindow) { e.layout() }
   func pendingCanvasDraw() -> Bool {
     e.canvas.needsDisplay || e.canvas.layer?.needsDisplay() == true
   }
@@ -915,7 +944,7 @@ func runChecks() {
   capture(e.hosting!, "review-C")
   Flows.shared.items = (1...3).map { Flow(id: String($0), name: "测试\($0)", pinned: true) }
   pump()
-  check(e.paletteWindow.frame.width == 699 + 3 * 32, "pinned flows expand the live toolbar")
+  check(e.paletteWindow.frame.width == 715 + 3 * 32, "pinned flows expand the live toolbar")
   capture(e.hosting!, "pinned")
   Flows.shared.available = Flows.shared.items + [Flow(id: "unused", name: "未添加")]
   Flows.shared.releaseCatalog()
@@ -925,7 +954,7 @@ func runChecks() {
   Flows.shared.available = []
   Flows.shared.items = []
   pump()
-  check(e.paletteWindow.frame.width == 699, "unpin restores toolbar width")
+  check(e.paletteWindow.frame.width == 715, "unpin restores toolbar width")
   e.down(CGPoint(x: 100, y: 200), double: false)
   e.endDrag()
   pump()
@@ -1381,7 +1410,9 @@ func runChecks() {
     "shortcut identifier")
   let menu = NSMenu()
   controller.menuNeedsUpdate(menu)
-  check(menu.items.first?.title == "返回当前标注窗口" && menu.size.width >= 220, "status menu")
+  check(menu.items.first?.title == "框选或窗口截图" && menu.size.width >= 220, "status menu")
+  check(menu.item(withTag: 64)?.submenu?.items.filter { !$0.isSeparatorItem }.map(\.tag) == [67,68,69],
+    "recording options submenu")
   let statusCommands = menu.items.filter { !$0.isSeparatorItem }
   check(statusCommands.allSatisfy { $0.image?.isValid == true }, "status menu symbols")
   if #available(macOS 27.0, *) {
@@ -1398,11 +1429,12 @@ func runChecks() {
   }
   check(
     menu.items.split(whereSeparator: { $0.isSeparatorItem }).map { $0.map(\.tag) } == [
-      [5], [0, 1, 3], [11, 16, 12, 0], [2], [6, 8, 9], [10],
+      [0, 11, 16, 12, 19, 0], [60, 61, 64], [1, 2, 3, 5], [8, 9, 10],
     ], "status menu groups")
-  check(statusCommands.dropFirst().map(\.title) == [
-    "框选或窗口截图", "标注剪贴板图片", "打开图片并标注…", "全屏截图", "滚动长截图",
-    "重复截取上次区域", "延迟截图", "将剪贴板图片置顶", "设置快捷键…", "设置…", "关于 Pointo", "退出 Pointo",
+  check(statusCommands.map(\.title) == [
+    "框选或窗口截图", "全屏截图", "滚动长截图", "重复截取上次区域", "重新选择截图区域", "延迟截图",
+    "框选或窗口录屏", "全屏录屏", "录屏设置", "标注剪贴板图片", "将剪贴板图片置顶",
+    "打开图片并标注…", "返回当前标注窗口", "设置…", "关于 Pointo", "退出 Pointo",
   ], "renamed menu retains actions")
   check(menu.item(withTag: 3)?.keyEquivalent == "o" && Set(globalActions.map(\.tag)).count == globalActions.count,
     "open retains local shortcut and global IDs are distinct")
@@ -1423,6 +1455,124 @@ func runChecks() {
   controller.cancelDelay()
   pref.autoRepeat = false
   controller.menuNeedsUpdate(menu)
+  do {
+    let options = RecordingOptions.load()
+    check(!options.audio && !options.microphone && options.delay == 3 && options.automaticID.isEmpty,
+      "recording defaults do not share media or capture audio")
+    let rows = menu.item(withTag: 64)!.submenu!.items
+    let boxes = rows.compactMap { $0.view?.subviews.first as? NSButton }
+    check(boxes.count == 3, "three persistent recording checkboxes")
+    for box in boxes { box.performClick(nil) }
+    check(rows.allSatisfy { $0.state == .on } && RecordingOptions.load().clicks &&
+      RecordingOptions.load().microphone, "toggle multiple options without rebuilding menu")
+    boxes[0].performClick(nil)
+    boxes[2].performClick(nil)
+    controller.menuNeedsUpdate(menu)
+    check(RecordingPreferences.shared.value.audio &&
+      menu.item(withTag: 64)?.submenu?.item(withTag: 68)?.state == .on, "system audio toggle synced")
+    controller.invoke(68)
+    var custom = options
+    custom.delay = 5
+    custom.clicks = true
+    custom.hideBorder = true
+    custom.save()
+    check(RecordingOptions.load() == custom, "persist video settings")
+    options.save()
+    let scaled = try RecordingSource.pixels(CGSize(width: 3024, height: 1964), scale: 2, quality: 1080)
+    check(scaled.height == 1080 && Int(scaled.width) % 2 == 0, "fit high DPI screen to H264 bounds")
+    let portrait = try RecordingSource.pixels(CGSize(width: 1400, height: 2600), scale: 2, quality: 2160)
+    check(portrait.height == 3840 && portrait.width <= 2160, "portrait 4K")
+    check((try? RecordingSource.pixels(CGSize(width: 5, height: 99), scale: 1, quality: 1080)) == nil,
+      "reject undersized video selection")
+    check(RecordingSession.duration(3691) == "1:01:31", "recording clock")
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let movie = try RecordingSession.destination(in: folder, create: true)
+    let payload = Data("original".utf8)
+    try payload.write(to: movie)
+    let next = try RecordingSession.destination(in: folder, create: false)
+    check(next != movie && next.pathExtension == "mp4", "never overwrite a recording")
+    var staged: URL?
+    do {
+      try VideoFlow.withCopy(of: movie) { input in
+        staged = input
+        try Data("replaced".utf8).write(to: input)
+        throw Failure("test cancel")
+      }
+    } catch is Failure {}
+    let original = try Data(contentsOf: movie)
+    check(original == payload && staged != nil && !FileManager.default.fileExists(atPath: staged!.path),
+      "shortcut failure cleans copy and preserves original video")
+    let video = RecordingSession(target: .region(CGRect(x: 0, y: 0, width: 480, height: 320)),
+      screen: activeScreen(), id: CGMainDisplayID())
+    controller.video = video
+    video.present()
+    pump()
+    controller.menuNeedsUpdate(menu)
+    check(menu.item(withTag: 63) != nil && menu.item(withTag: 0) == nil && !controller.canInvoke(11),
+      "recording blocks conflicting actions")
+    if let panel = NSApp.windows.first(where: { $0.contentView is NSHostingView<RecordingControls> }) {
+      capture(panel.contentView!, "record-ready")
+      verifyGrip(panel) { video.layout() }
+      let space = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,
+        windowNumber:panel.windowNumber,context:nil,characters:" ",charactersIgnoringModifiers:" ",isARepeat:false,keyCode:49)!
+      check(RecordingSession.acceptsSnapshotKey(space,phase:.ready,typing:false)
+        && RecordingSession.acceptsSnapshotKey(space,phase:.live,typing:false)
+        && !RecordingSession.acceptsSnapshotKey(space,phase:.live,typing:true)
+        && !RecordingSession.acceptsSnapshotKey(space,phase:.countdown,typing:false), "snapshot space key scope")
+      let before = panel.frame
+      video.move(dx: 110, dy: -100)
+      check(panel.frame.minX > before.minX && panel.frame.minY < before.minY,
+        "toolbar follows the selection in two dimensions")
+      video.tool = .arrow
+      let fixed = panel.frame
+      video.move(dx: 100, dy: 0)
+      check(panel.frame == fixed, "drawing cannot move the recording")
+      video.tool = nil
+      let border = NSApp.windows.first { $0.isVisible && $0.contentView is RecordingBorder }
+      check((border?.contentView as? RecordingBorder)?.live == false &&
+        border?.ignoresMouseEvents == true, "preflight outline uses theme and ignores clicks")
+      if let border { capture(border.contentView!, "record-border") }
+      if let region = NSApp.windows.first(where: { $0.isVisible && $0.contentView is RecordingCanvas }) {
+        let original = region.frame
+        video.resize([.minXEdge,.minYEdge],to:CGPoint(x: original.minX+42,y:original.minY+20))
+        check(region.frame.width == 438 && region.frame.height == 300, "resize from bottom left")
+        let anchor = region.frame
+        for (w,h) in RecordingLayout.ratios {
+          video.proportion((w,h))
+          check(abs(region.frame.minX-anchor.minX)<1 && abs(region.frame.maxY-anchor.maxY)<1 &&
+            abs(region.frame.width - region.frame.height*CGFloat(w)/CGFloat(h))<2, "anchored aspect \(w):\(h)")
+        }
+      }
+    }
+    video.begin()
+    check(video.phase == .countdown, "countdown before recording")
+    pump()
+    if let controls = NSApp.windows.first(where: { $0.isVisible && $0.contentView is NSHostingView<RecordingControls> }),
+      let canvas = NSApp.windows.first(where:{ $0.isVisible && $0.contentView is RecordingCanvas }) {
+      print("Countdown frames",controls.frame,canvas.frame)
+      check(controls.frame.width > 100 && controls.frame.height >= 44 && abs(controls.frame.midX-canvas.frame.midX)<2 && abs(controls.frame.midY-canvas.frame.midY)<2, "countdown centered on recording")
+    }
+    video.cancel()
+    pump()
+    check(controller.video == nil && video.phase == .ended, "cancel before capture releases session")
+    let preview = RecordingSession(target: .region(CGRect(x: 90, y: 120, width: 620, height: 300)),
+      screen: activeScreen(), id: CGMainDisplayID())
+    preview.present()
+    preview.previewLiveToolbar(seconds: 72)
+    pump()
+    if let live = NSApp.windows.first(where: { $0.isVisible && $0.contentView is NSHostingView<RecordingControls> }) {
+      capture(live.contentView!, "record-live")
+      verifyGrip(live) { preview.layout() }
+      let width = live.frame.width
+      preview.previewLiveToolbar(seconds: 3691)
+      pump()
+      check(live.frame.width == width && preview.statusText == "1:01:31", "timer width stable after one hour")
+      capture(live.contentView!, "record-hour")
+    } else { check(false, "missing live toolbar") }
+    preview.dismissPreview()
+    controller.menuNeedsUpdate(menu)
+  } catch { check(false, "recording tests: \(error)") }
   let release = try! JSONDecoder().decode(
     PublishedRelease.self, from: Data(#"{"tag_name":"v1.0.10","assets":[]}"#.utf8))
   check(
@@ -1767,7 +1917,7 @@ func runChecks() {
     check(square, "square sidebar tiles and centered glyphs at \(window.frame.size)")
   }
   weak var settingsHost: NSView?
-  check(Page.allCases.map(\.rawValue) == ["通用","快捷键","标注与保存","扩展功能","关于"], "five categories")
+  check(Page.allCases.map(\.rawValue) == ["通用","截图","录屏","快捷键","关于 Pointo"], "five categories")
   for page in Page.allCases {
     check(
       NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil) != nil,
@@ -1835,18 +1985,40 @@ func runChecks() {
       w.setFrame(original, display: true)
       pump()
     }
-    if page == .style {
-      let popups = allPopups(w.contentView!)
+    if page == .general {
+      guard let popup = allPopups(w.contentView!).first(where: { $0.itemTitles == Tool.allCases.map(\.rawValue) }) else {
+        check(false, "missing default tool in general")
+        return
+      }
+      check(popup.alignment == .right && abs(popup.frame.width - 178) <= 1, "right aligned annotation menu")
+      check(popup.itemTitles == Tool.allCases.map(\.rawValue), "all default tools")
+      for tool in Tool.allCases {
+        popup.selectItem(withTitle: tool.rawValue)
+        popup.sendAction(popup.action, to: popup.target)
         check(
-          popups.count == 2
-            && popups.allSatisfy {
-              $0.alignment == .right && abs($0.frame.width - 178) <= 1
-            }, "right aligned annotation and save selections")
-        let edges = popups.map { $0.convert($0.bounds, to: w.contentView!).maxX }
-        check(edges.max()! - edges.min()! < 1, "aligned popup edges")
+          pref.initial == tool && defaults.string(forKey: "initial") == tool.rawValue,
+          "default " + tool.rawValue)
+      }
+      pref.initial = .arrow
     }
-    if page == .extensions {
-      let menu = findPopup(w.contentView!)!
+    if page == .screenshot {
+      func verifyDestinations() {
+        for title in nav.groups {
+          nav.destination = title
+          pump()
+          check(nav.destination == nil, "reveal settings group " + title)
+        }
+      }
+      check(nav.page == .screenshot, "screenshot settings selected initially")
+      guard let folder = findPopup(w.contentView!) else { check(false, "missing save folder"); return }
+      check(folder.alignment == .right && abs(folder.frame.width - 178) <= 1, "right aligned save selection")
+      verifyDestinations()
+      controller.invoke(7)
+      pump()
+      guard let menu = allPopups(w.contentView!).first(where: { $0.itemTitles == RecognitionMode.allCases.map(\.rawValue) }) else {
+        check(false, "missing recognition menu")
+        return
+      }
       check(
         menu.alignment == .right && abs(menu.frame.width - 140) <= 1,
         "right aligned recognition menu"
@@ -1861,19 +2033,31 @@ func runChecks() {
         }
         check(RecognitionMode.current == mode, "persist " + mode.rawValue)
       }
+      controller.invoke(65)
+      pump()
+      check(nav.page == .recording, "direct recording settings")
+      capture(w.contentView!, "record-settings")
+      verifyDestinations()
+      capture(w.contentView!, "video-automation")
+      let settingsBefore = RecordingOptions.load()
+      let imageIDs = Flows.shared.items.map(\.id)
       controller.invoke(7)
       pump()
-      let popups = allPopups(w.contentView!)
-      check(nav.showFlows && popups.count == 1 && popups[0].pullsDown
+      let menus = allPopups(w.contentView!)
+      let popups = menus.filter { $0.pullsDown && $0.itemTitles.first == "＋ 添加快捷指令" }
+      check(nav.page == .screenshot && popups.count == 1 && popups[0].pullsDown
         && abs(popups[0].frame.width - popups[0].attributedTitle.size().width - 38) <= 1,
         "editor opens shortcut management")
+      check(RecordingOptions.load() == settingsBefore && Flows.shared.items.map(\.id) == imageIDs,
+        "switching settings preserves independent video and image actions")
+      check(!popups[0].visibleRect.isEmpty, "shortcut management scrolls to add control")
       capture(w.contentView!, "flows")
     }
-    if page == .style {
-      guard let popup = findPopup(w.contentView!) else {
-        check(false, "missing popup")
-        return
-      }
+    if page == .screenshot {
+      nav.page = .recording
+      pump()
+      nav.page = .screenshot
+      pump()
       func template(_ view: NSView) -> NSTextField? {
         if let field = view as? NSTextField, field.placeholderString == Naming.defaultTemplate {
           return field
@@ -1906,7 +2090,6 @@ func runChecks() {
       } else {
         check(false, "missing template field")
       }
-      check(popup.itemTitles == Tool.allCases.map(\.rawValue), "all default tools")
       pref.naming = rule
       pref.autoRepeat = true
       pref.repeatFolder = URL(fileURLWithPath: "/Users/Shared/Pointo")
@@ -1919,14 +2102,6 @@ func runChecks() {
       pref.naming = Naming()
       pref.autoRepeat = false
       pref.repeatFolder = nil
-      for tool in Tool.allCases {
-        popup.selectItem(withTitle: tool.rawValue)
-        popup.sendAction(popup.action, to: popup.target)
-        check(
-          pref.initial == tool && defaults.string(forKey: "initial") == tool.rawValue,
-          "default " + tool.rawValue)
-      }
-      pref.initial = .arrow
       nav.locateShortcut("重复上次截图区域")
       pump()
       check(nav.page == .keys && nav.keyTab == .global && nav.highlightedCommand == "重复上次截图区域", "jump to global shortcut")
@@ -1968,11 +2143,11 @@ func runChecks() {
       }
       arrow(125, "\u{F701}")
       pump()
-      check(sidebar.selectedRow == 1, "arrow down selects shortcuts")
+      check(sidebar.selectedRow == 1, "arrow down selects screenshot settings")
       arrow(126, "\u{F700}")
       pump()
       check(sidebar.selectedRow == 0, "arrow up returns to general")
-      let styleRow = Page.allCases.firstIndex(of: .style)!
+      let styleRow = Page.allCases.firstIndex(of: .screenshot)!
       let row = sidebar.rect(ofRow: styleRow)
       let point = NSPoint(x: row.maxX - 24, y: row.midY)
       let hit = w.contentView!.hitTest(sidebar.convert(point, to: nil))
@@ -1994,7 +2169,7 @@ func runChecks() {
   // Scope temporary AppKit references just like one trip through the event loop.
   weak var reopenedHost: NSView?
   autoreleasepool {
-    controller.settings(.style)
+    controller.settings(.screenshot)
     pump()
     reopenedHost = controller.prefsWindow!.contentView
     check(findPopup(reopenedHost!) != nil, "preferences reopen")

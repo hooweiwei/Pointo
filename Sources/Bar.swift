@@ -75,27 +75,28 @@ private struct ToolbarThemeKey: EnvironmentKey {
   static let defaultValue = InterfaceTheme()
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
   var toolbarTheme: InterfaceTheme {
     get { self[ToolbarThemeKey.self] }
     set { self[ToolbarThemeKey.self] = newValue }
   }
 }
 
-private struct ToolbarButtonStyle: ButtonStyle {
+struct ToolbarButtonStyle: ButtonStyle {
   @Environment(\.toolbarTheme) private var theme
   let active: Bool
+  var width: CGFloat = 32
   @Environment(\.isEnabled) private var enabled
   @State private var hovered = false
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .frame(width: 32, height: 32)
+      .frame(width: width, height: 32)
       .contentShape(Rectangle())
       .background(
         RoundedRectangle(cornerRadius: 9, style: .circular).fill(
           active
-            ? theme.tint
+            ? theme.tint.opacity(configuration.isPressed ? 0.6 : hovered ? 0.82 : 1)
             : toolbarInk.opacity(
               enabled && configuration.isPressed ? 0.24 : enabled && hovered ? 0.10 : 0))
       )
@@ -103,6 +104,21 @@ private struct ToolbarButtonStyle: ButtonStyle {
       .opacity(enabled ? 1 : 0.32)
       .onHover { hovered = $0 }
   }
+}
+
+func toolbarRow<V: View>(shadow: Bool = true, @ViewBuilder _ content: () -> V) -> some View {
+  let shape = RoundedRectangle(cornerRadius: 14, style: .circular)
+  return HStack(spacing: 0) { content() }.frame(minHeight: 32)
+    .padding(6)
+    .background(.regularMaterial, in: shape)
+    .overlay(shape.strokeBorder(.primary.opacity(0.12)))
+    .background(shape.fill(.black.opacity(shadow ? 0.32 : 0))
+      .blur(radius: 10).offset(y: 6))
+    .fixedSize()
+}
+
+var toolbarDivider: some View {
+  Rectangle().fill(toolbarInk.opacity(0.18)).frame(width: 1, height: 18).padding(.horizontal, 4)
 }
 
 struct Bar: View {
@@ -115,14 +131,15 @@ struct Bar: View {
   var kind: Tool { editor.kind }
   var pinned: [Flow] { flows.items.filter { $0.pinned } }
   static func compact(width: CGFloat, pinned: Int) -> Bool {
-    // 19 actions, three separators, border + padding and room for the shadow.
-    width < CGFloat(19 + pinned) * 32 + 3 * 9 + 12 + 52
+    // 16 pt grip, 19 actions, three separators, border + padding and room for the shadow.
+    width < 16 + CGFloat(19 + pinned) * 32 + 3 * 9 + 12 + 52
   }
   var body: some View {
     let hasOptions = kind != .picker || editor.sampled != nil
     VStack(spacing: 6) {
       if Self.compact(width: editor.screenRect.width, pinned: pinned.count) {
         row {
+          grip
           drawing
           divider
           history
@@ -134,6 +151,7 @@ struct Bar: View {
         }
       } else {
         row {
+          grip
           drawing
           divider
           history
@@ -160,22 +178,14 @@ struct Bar: View {
       DispatchQueue.main.async { [weak editor] in editor?.layout() }
     }
   }
+  private var grip: some View {
+    ToolbarGrip(position: editor.toolbarPosition) { [weak editor] in editor?.layout() }
+      .frame(width: 16, height: 32)
+  }
   func row<V: View>(shadow: Bool = true, @ViewBuilder _ content: () -> V) -> some View {
-    let capsule = RoundedRectangle(cornerRadius: 14, style: .circular)
-    return HStack(spacing: 0) { content() }.frame(minHeight: 32)
-      .padding(5).padding(1)
-      .background(
-        capsule.fill(Color(red: 29 / 255, green: 32 / 255, blue: 38 / 255))
-          .shadow(color: shadow ? .black.opacity(0.38) : .clear, radius: 13, x: 0, y: 10)
-      )
-      .overlay(
-        capsule.strokeBorder(Color(red: 53 / 255, green: 58 / 255, blue: 68 / 255), lineWidth: 1)
-      )
-      .fixedSize()
+    toolbarRow(shadow: shadow, content)
   }
-  var divider: some View {
-    Rectangle().fill(toolbarInk.opacity(0.18)).frame(width: 1, height: 18).padding(.horizontal, 4)
-  }
+  var divider: some View { toolbarDivider }
   func icon(
     _ image: NSImage, _ label: String, _ key: String = "", grouped: Bool = false,
     displaySize: CGFloat = 20, active: Bool = false,
@@ -259,7 +269,7 @@ struct Bar: View {
   func chip(_ name: String, _ on: Bool = false, _ action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Text(name).font(.system(size: 12)).padding(.horizontal, 6).frame(height: 26)
-    }.buttonStyle(Pill(active: on))
+    }.buttonStyle(Pill(active: on)).help(name)
   }
   @ViewBuilder var options: some View {
     if editor.selected.count > 1 {
@@ -302,8 +312,8 @@ struct Bar: View {
             dot(hex, editor.canvasFill == .solid(hex))
           }.buttonStyle(.plain).help(hex == "#FFFFFF" ? "白色" : "黑色")
         }
-        chip("透明", editor.canvasFill == .transparent) { editor.changeFill(.transparent) }
-        chip("自定义…") { editor.chooseMarginColor() }
+        chip("透明", editor.canvasFill == .transparent) { editor.changeFill(.transparent) }.help("将扩展区域设为透明")
+        chip("自定义…") { editor.chooseMarginColor() }.help("自定义扩展区域颜色")
       } else {
         Text("向外拖手柄扩展画布 · 拖空白处移动窗口 · ⇧ 多选").font(.system(size: 11)).padding(.horizontal, 6)
       }
@@ -333,7 +343,7 @@ struct Bar: View {
         colors
       } else {
         ForEach(1...3, id: \.self) { i in
-          chip(["弱", "中", "强"][i - 1], style.strength == i) { editor.apply { $0.strength = i } }
+          chip(["弱", "中", "强"][i - 1], style.strength == i) { editor.apply { $0.strength = i } }.help("调整遮挡强度")
         }
         Image(nsImage: SecondaryGlyph.alert.image).renderingMode(.template).resizable().frame(
           width: 20, height: 20
@@ -348,7 +358,7 @@ struct Bar: View {
       }
       if kind == .number && editor.selection == nil {
         Text("从").padding(.leading, 4)
-        TextField("", text: $number).frame(width: 50).focused($focused).padding(.horizontal, 5)
+        TextField("", text: $number).frame(width: 50).focused($focused).padding(.horizontal, 5).help("输入起始编号")
           .onAppear { number = String(editor.sheet.next) }
           .onChange(of: editor.sheet.next) { _, n in number = String(n) }
           .onChange(of: number) { _, s in
@@ -386,21 +396,21 @@ struct Bar: View {
       divider
       if kind == .lens {
         ForEach(2...4, id: \.self) { n in
-          chip("\(n)×", style.strength == n) { editor.apply { $0.strength = n } }
+          chip("\(n)×", style.strength == n) { editor.apply { $0.strength = n } }.help("放大 \(n) 倍")
         }
       } else if kind == .highlight {
         ForEach([12, 22, 36], id: \.self) { n in
-          chip(String(n), Int(style.width) == n) { editor.apply { $0.width = CGFloat(n) } }
+          chip(String(n), Int(style.width) == n) { editor.apply { $0.width = CGFloat(n) } }.help("荧光笔宽度 \(n) px")
         }
         divider
         ForEach([25, 38, 55], id: \.self) { n in
           chip("\(n)%", Int(((style.opacity ?? 0.38) * 100).rounded()) == n) {
             editor.apply { $0.opacity = CGFloat(n) / 100 }
-          }
+          }.help("不透明度 \(n)%")
         }
       } else if kind == .text || kind == .number {
         ForEach(kind == .text ? [16, 24, 36] : [24, 32, 48], id: \.self) { n in
-          chip(String(n), Int(style.size) == n) { editor.apply { $0.size = CGFloat(n) } }
+          chip(String(n), Int(style.size) == n) { editor.apply { $0.size = CGFloat(n) } }.help("字号 \(n) px")
         }
         if kind == .text {
           icon(SecondaryGlyph.bold.image, "粗体", active: style.bold) {
@@ -415,7 +425,7 @@ struct Bar: View {
               editor.apply { $0.width = CGFloat(n) }
             } label: {
               Capsule().frame(width: 17, height: CGFloat(n) * 0.8).frame(width: 27, height: 26)
-            }.buttonStyle(Pill(active: Int(style.width) == n)).help("\(n) px").accessibilityLabel(
+            }.buttonStyle(Pill(active: Int(style.width) == n)).help("线宽 \(n) px").accessibilityLabel(
               "线宽 \(n)")
           }
         }
@@ -441,7 +451,7 @@ struct Bar: View {
         editor.apply { $0.color = c }
       } label: {
         dot(c, style.color == c)
-      }.buttonStyle(.plain).help(c).accessibilityLabel(c)
+      }.buttonStyle(.plain).help("选择颜色 " + c).accessibilityLabel(c)
     }
     Button {
       editor.customColor()

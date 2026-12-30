@@ -25,7 +25,6 @@ func recognize(_ image: CGImage, mode: RecognitionMode = .current) throws -> Str
   return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(
     separator: "\n")
 }
-@available(macOS 14.4, *)
 struct SystemTranslation: View {
   var text: String
   @State var opened = false
@@ -139,11 +138,7 @@ final class TextService: NSObject, NSWindowDelegate {
       else { return }
       defaults.set(true, forKey: "translationApproved")
     }
-    if #available(macOS 14.4, *) {
-      if stack.arrangedSubviews.count > 2 { stack.arrangedSubviews.last?.removeFromSuperview() }
-      stack.addArrangedSubview(NSHostingView(rootView: SystemTranslation(text: selected())))
-    } else {
-      pointoAlert("请在识别文字上选中一段内容，右键选择「翻译」", "系统翻译浮层需要 macOS 14.4 或更高版本。")
-    }
+    if stack.arrangedSubviews.count > 2 { stack.arrangedSubviews.last?.removeFromSuperview() }
+    stack.addArrangedSubview(NSHostingView(rootView: SystemTranslation(text: selected())))
   }
 }

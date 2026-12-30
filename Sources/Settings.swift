@@ -57,16 +57,16 @@ final class SettingsWindow: NSWindow {
 
 enum Page: String, CaseIterable {
   case general = "通用"
+  case screenshot = "截图"
+  case recording = "录屏"
   case keys = "快捷键"
-  case style = "标注与保存"
-  case extensions = "扩展功能"
-  case about = "关于"
+  case about = "关于 Pointo"
   var subtitle: String {
     switch self {
-    case .general: return "外观、启动与截图权限"
+    case .general: return "外观、启动与菜单栏、权限和标注"
     case .keys: return "全局操作、标注工具与操作速查"
-    case .style: return "标注工具、保存位置与重复截图"
-    case .extensions: return "文字识别、系统翻译与快捷指令"
+    case .screenshot: return "图片保存、识别与翻译和快捷指令"
+    case .recording: return "画面、声音、视频保存和快捷指令"
     case .about: return "版本、软件更新与应用信息"
     }
   }
@@ -74,8 +74,8 @@ enum Page: String, CaseIterable {
     switch self {
     case .general: return "gearshape"
     case .keys: return "keyboard"
-    case .style: return "pencil.tip"
-    case .extensions: return "square.2.layers.3d"
+    case .screenshot: return "viewfinder"
+    case .recording: return "record.circle"
     case .about: return "info.circle"
     }
   }
@@ -84,8 +84,8 @@ enum Page: String, CaseIterable {
     switch self {
     case .general, .about: return .gray
     case .keys: return .blue
-    case .style: return .orange
-    case .extensions: return .purple
+    case .screenshot: return .orange
+    case .recording: return .red
     }
   }
 }
@@ -472,7 +472,7 @@ private struct NamingSettings: View {
       }
     } header: {
       HStack {
-        Text("文件命名").settingsTitle()
+        SettingsGroupTitle("文件命名")
         Spacer()
         Button("恢复默认") { naming = Naming() }.buttonStyle(.bordered)
           .disabled(naming == Naming()).accessibilityLabel("恢复默认命名模板和前缀")
@@ -494,9 +494,48 @@ final class SettingsNavigation: ObservableObject {
     page = .keys
   }
   @Published var keyTab = KeyTab.global
-  @Published var showFlows = false
+  @Published var destination: String?
+  var groups: [String] {
+    switch page {
+    case .screenshot: return ["图片保存", "重复截图", "文件命名", "自动关闭标注窗口", "编辑恢复", "识别与翻译", "截图快捷指令"]
+    case .recording: return ["录制画面", "声音", "视频与快照", "录屏快捷指令"]
+    default: return []
+    }
+  }
   @Published var page: Page
   init(_ page: Page) { self.page = page }
+}
+
+// Grouped macOS Forms do not consistently expose Section IDs to ScrollViewReader.
+// Locate the actual section heading after the native document has laid out.
+private struct SectionAnchor: NSViewRepresentable {
+  @EnvironmentObject var navigation: SettingsNavigation
+  let title: String
+  func makeNSView(context: Context) -> NSView { NSView() }
+  func updateNSView(_ view: NSView, context: Context) {
+    guard navigation.destination == title else { return }
+    DispatchQueue.main.async { [weak view] in
+      guard let view, let scroll = view.enclosingScrollView, let document = scroll.documentView,
+        navigation.groups.contains(title), navigation.destination == title else { return }
+      scroll.window?.contentView?.layoutSubtreeIfNeeded()
+      let rect = view.convert(view.bounds, to: document)
+      let clip = scroll.contentView
+      let top = rect.minY - SettingsWindow.headerHeight - 14
+      var bounds = clip.bounds
+      bounds.origin.y = top
+      clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+      scroll.reflectScrolledClipView(clip)
+      navigation.destination = nil
+    }
+  }
+}
+
+struct SettingsGroupTitle: View {
+  let title: String
+  init(_ title: String) { self.title = title }
+  var body: some View {
+    Text(title).settingsTitle().background(SectionAnchor(title: title))
+  }
 }
 
 struct SettingsView: View {
@@ -505,6 +544,7 @@ struct SettingsView: View {
   @ObservedObject var flows = Flows.shared
   @ObservedObject var navigation: SettingsNavigation
   private var page: Page { navigation.page }
+  private let headerHeight = SettingsWindow.headerHeight
   @State private var overlapsHeader = false
   @ObservedObject private var access = ScreenAccess.shared
   @State var login = SMAppService.mainApp.status
@@ -530,31 +570,39 @@ struct SettingsView: View {
         } else {
           Form {
             switch page {
+            case .screenshot:
+              screenshot
+              language
+              workflow
+            case .recording: RecordingSettings()
             case .general: general
-            case .keys: EmptyView()
-            case .style: styles
-            case .extensions:
-              Picker("扩展功能", selection: $navigation.showFlows) {
-                Text("识别与翻译").tag(false)
-                Text("快捷指令").tag(true)
-              }.labelsHidden().pickerStyle(.segmented)
-              if navigation.showFlows { workflow } else { language }
             case .about: about
+            case .keys: EmptyView()
             }
           }.formStyle(.grouped)
         }
       }.id(page)
         .scrollContentBackground(.hidden)
-        .contentMargins(.top, SettingsWindow.headerHeight, for: .scrollContent)
-        .contentMargins(.top, SettingsWindow.headerHeight, for: .scrollIndicators)
+        .contentMargins(.top, headerHeight, for: .scrollContent)
+        .contentMargins(.top, headerHeight, for: .scrollIndicators)
         .observeHeaderOverlap($overlapsHeader)
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .top) {
           VStack(alignment: .leading, spacing: 2) {
-            Text(page.rawValue).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            HStack {
+              Text(page.rawValue).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+              if !navigation.groups.isEmpty {
+                Spacer()
+                Menu("前往分组") {
+                  ForEach(navigation.groups, id: \.self) { title in
+                    Button(title) { navigation.destination = title }
+                  }
+                }.menuStyle(.borderlessButton).fixedSize()
+              }
+            }
             Text(page.subtitle).settingsNote()
           }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
-            .frame(height: SettingsWindow.headerHeight)
+            .frame(height: headerHeight)
             .background {
               if overlapsHeader {
                 Color(nsColor: .windowBackgroundColor)
@@ -566,6 +614,7 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }.frame(maxWidth: .infinity)
     }.frame(minWidth: 600, minHeight: 346).ignoresSafeArea()
+      .environmentObject(navigation)
       .toggleStyle(.switch)
       .onAppear { access.refresh() }
       .onChange(of: navigation.keyTab) {
@@ -573,6 +622,7 @@ struct SettingsView: View {
         p.warning = ""
       }
       .onChange(of: page) {
+        if let target = navigation.destination, !navigation.groups.contains(target) { navigation.destination = nil }
         if page != .keys { navigation.highlightedCommand = nil }
         overlapsHeader = false
         p.recording = nil
@@ -617,7 +667,7 @@ struct SettingsView: View {
     } header: {
       if !title.isEmpty {
         HStack {
-          Text(title).settingsTitle()
+          SettingsGroupTitle(title)
           Spacer()
           if !detail.isEmpty { Text(detail).settingsNote() }
         }
@@ -676,7 +726,7 @@ struct SettingsView: View {
         Button("在系统设置中允许") { SMAppService.openSystemSettingsLoginItems() }.padding(.bottom, 10)
       }
       switchRow(
-        "在菜单栏显示 Pointo", "隐藏后，可从「应用程序」重新打开 Pointo 进入设置。",
+        "在菜单栏显示 Pointo", "录屏期间始终显示。隐藏后可从「应用程序」重新打开 Pointo 进入设置。",
         Binding(
           get: { !p.hidden },
           set: { visible in
@@ -693,7 +743,7 @@ struct SettingsView: View {
             p.hidden = !visible
           }))
     }
-    card("截图") {
+    card("截图与录屏权限") {
       setting(
         "屏幕录制权限", access.statusText, statusColor: access.allowed ? .green : .orange
       ) {
@@ -711,7 +761,13 @@ struct SettingsView: View {
           }
         }
       }
-      switchRow("自动识别窗口", "单击截取高亮窗口，拖动框选区域。按空格可临时切换模式。", $p.snapWindows)
+    }
+    card("选区与图片标注") {
+      switchRow("自动识别窗口", "截图和录屏时，单击选择窗口，拖动框选区域。按空格可临时切换。", $p.snapWindows)
+      setting("默认标注工具") {
+        SettingsPopup(selection: $p.initial, label: "默认标注工具")
+      }
+      switchRow("记住上次使用的标注样式", "沿用上次标注图片时的颜色、线宽等设置。", $p.remember)
     }
   }
   @ViewBuilder var keys: some View {
@@ -752,7 +808,7 @@ struct SettingsView: View {
     }
   }
   private var reference: [(String, String)] {
-    var items = [("截图时切换窗口识别", "空格")]
+    var items = [("截图或录屏选区时切换窗口识别", "空格"), ("录制前切换全屏与框选模式", "F"), ("录屏工具栏或选区聚焦时拍摄快照", "空格")]
     if !p.keys.values.contains("F") { items.append(("框选后改截全屏", "F")) }
     if !p.keys.values.contains("S") { items.append(("框选后开始长截图", "S")) }
     return items + [
@@ -832,22 +888,13 @@ struct SettingsView: View {
     }.frame(maxWidth: .infinity)
   }
   @ViewBuilder var language: some View {
-    card("文字识别（OCR）", detail: "本机离线") {
-      Text("使用 Apple Vision 在本机识别带标注的图片，无需联网。").settingsNote()
-      setting("优先识别语言") {
+    card("识别与翻译") {
+      setting("优先识别语言", "使用 Apple Vision 在本机识别图片中的文字。") {
         SettingsPopup(selection: $p.recognition, label: "优先识别语言", fixedWidth: 140)
       }
-    }
-    card("文本翻译", detail: "系统服务") {
-      Text("在系统翻译浮层中选择目标语言。").settingsNote()
-      setting("离线翻译", "在「语言与地区」中管理翻译语言和设备端模式。") {
+      setting("系统翻译", "在翻译浮层中选择目标语言。离线使用需下载语言并启用设备端模式，否则文字可能发送给 Apple。") {
         Button("管理翻译语言…") { openSettings("language") }
       }
-    }
-    if #available(macOS 14.4, *) {
-      info("默认翻译可能将文字发送给 Apple。离线使用请下载两种语言并启用设备端模式。")
-    } else {
-      info("内置翻译浮层需要 macOS 14.4。当前系统可选中识别结果，查看右键菜单中的翻译选项。")
     }
   }
   func chooseRepeatFolder() {
@@ -862,22 +909,8 @@ struct SettingsView: View {
       p.autoRepeat = true
     }
   }
-  @ViewBuilder var styles: some View {
-    card("标注") {
-      setting("默认标注工具") {
-        SettingsPopup(selection: $p.initial, label: "默认标注工具")
-      }
-      switchRow("记住上次使用的标注样式", "再次标注时沿用颜色、线宽等设置。", $p.remember)
-      switchRow(
-        "允许继续编辑上次图片", "暂存最近一次输出的原图和标注，最多保留 10 分钟。原图包含隐私遮挡前的内容。关闭此选项或退出 Pointo 后清除。",
-        $p.allowRecovery)
-      if p.allowRecovery {
-        setting(recent.available ? "已暂存 1 张图片" : "暂无可恢复的图片", "清除仅影响恢复记录，已打开的图片和贴图不受影响。") {
-          Button("立即清除") { recent.clearFromSettings() }.disabled(!recent.available)
-        }
-      }
-    }
-    card("保存") {
+  @ViewBuilder var screenshot: some View {
+    card("图片保存") {
       setting("手动保存时默认打开", fixed ? folder?.path ?? "" : "按 ⌘S 保存时使用，可临时更改。") {
         SettingsPopup(
           selection: Binding<FolderChoice>(
@@ -902,12 +935,6 @@ struct SettingsView: View {
             }), label: "手动保存时默认打开")
       }
     }
-    card("自动关闭标注窗口") {
-      switchRow("保存图片后", "取消保存或保存失败时保留窗口。", $p.closeAfterSave)
-      switchRow("成功拖出图片后", "适用于 Finder 和支持接收图片文件的输入框。", $p.closeAfterDrag)
-      Text("回车或点击拷贝按钮会拷贝并关闭窗口，按 ⌘C 拷贝可保留窗口。").settingsNote()
-    }
-    NamingSettings(naming: $p.naming)
     card("重复截图") {
       switchRow(
         "自动保存重复截图", "仅重复截图时直接保存 PNG，跳过标注，不修改剪贴板。",
@@ -933,9 +960,25 @@ struct SettingsView: View {
         }
       }
     }
+    NamingSettings(naming: $p.naming)
+    card("自动关闭标注窗口") {
+      switchRow("保存图片后", "取消保存或保存失败时保留窗口。", $p.closeAfterSave)
+      switchRow("成功拖出图片后", "适用于 Finder 和支持接收图片文件的输入框。", $p.closeAfterDrag)
+      Text("回车或点击拷贝按钮会拷贝并关闭窗口，按 ⌘C 拷贝可保留窗口。").settingsNote()
+    }
+    card("编辑恢复") {
+      switchRow(
+        "允许继续编辑上次图片", "暂存最近一次输出的原图和标注，最多保留 10 分钟。原图包含隐私遮挡前的内容。关闭此选项或退出 Pointo 后清除。",
+        $p.allowRecovery)
+      if p.allowRecovery {
+        setting(recent.available ? "已暂存 1 张图片" : "暂无可恢复的图片", "清除仅影响恢复记录，已打开的图片和贴图不受影响。") {
+          Button("立即清除") { recent.clearFromSettings() }.disabled(!recent.available)
+        }
+      }
+    }
   }
   @ViewBuilder var workflow: some View {
-    card("工具栏显示") {
+    card("截图快捷指令", detail: "传入标注后的 PNG") {
       switchRow(
         "显示快捷指令原始图标", "读取图标需自动化权限，无法读取时显示名称缩写。",
         Binding(
@@ -994,16 +1037,17 @@ struct SettingsView: View {
     } header: {
       HStack {
         Text("已添加的快捷指令").settingsTitle()
+          .onScrollVisibilityChange(threshold: 0.01) { visible in
+            #if !CHECKS
+              if visible && !flows.listed { flows.reload() }
+            #endif
+          }
         Text("已固定到工具栏 \(flows.items.filter{$0.pinned}.count) / 3").settingsNote()
         Spacer()
         Button("刷新列表") { flows.reload() }.buttonStyle(.bordered).disabled(flows.loading)
       }
-    }.onAppear {
-      #if !CHECKS
-        flows.reload()
-      #endif
     }
-    info("只传入标注后的 PNG。移除不会删除系统指令。")
+    info("从 Pointo 移除指令不会删除系统里的快捷指令。视频自动化请在「录屏设置」中配置。")
   }
   func smallButton(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
     Button(action: run) {
@@ -1021,8 +1065,8 @@ struct SettingsView: View {
         "版本 \(appVersion) (\(Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "1"))"
       )
       .settingsNote().padding(.top, 4)
-      Text("为 macOS 设计的轻量截图标注工具。").padding(.top, 20)
-      Text("不重造 macOS 已有的截图，只补齐它缺少的标注。")
+      Text("为 macOS 设计的截图标注与录屏工具。").padding(.top, 20)
+      Text("支持框选、窗口和全屏录制，可联动快捷指令。")
         .font(.body).foregroundStyle(.secondary).padding(.top, 5)
     }.frame(maxWidth: .infinity).padding(.bottom, 12).listRowBackground(Color.clear)
     card("软件更新") {

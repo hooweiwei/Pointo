@@ -56,7 +56,7 @@ extension AppController {
   }
 
   func importImage(_ urls: [URL], bitmap: CGImage? = nil) -> Bool {
-    guard NSApp.modalWindow == nil, selector == nil, !capturing, scrolling == nil, delayTimer == nil
+    guard video == nil, NSApp.modalWindow == nil, selector == nil, !capturing, scrolling == nil, delayTimer == nil
     else {
       notice("请先完成当前操作")
       return false

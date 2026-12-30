@@ -375,6 +375,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   let glow = NSPanel(
     contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
     backing: .buffered, defer: false)
+  let toolbarPosition = ToolbarPosition()
   let paletteWindow = ToolPanel(
     contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
     defer: false)
@@ -566,6 +567,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     glow.ignoresMouseEvents = true
     glow.contentView = AnnotationGlow(image: cg)
     paletteWindow.hasShadow = false
+    paletteWindow.acceptsMouseMovedEvents = true
     dimensions.contentView = ExportBadge(owner: self)
     updateDimensions()
     switches.becomesKeyOnlyIfNeeded = true
@@ -683,8 +685,8 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       placement.below
       ? image.minY - AnnotationLayout.gap + AnnotationLayout.topPadding - size.height
       : image.maxY + AnnotationLayout.gap - (kind == .picker && sampled == nil ? 10 : 2)
-    paletteWindow.setFrame(
-      CGRect(origin: CGPoint(x: left(size.width), y: y), size: size), display: true)
+    let automatic = CGRect(origin: CGPoint(x: left(size.width), y: y), size: size)
+    paletteWindow.setFrame(toolbarPosition.frame(default: automatic), display: true)
   }
   func refresh() {
     canvas.needsDisplay = true

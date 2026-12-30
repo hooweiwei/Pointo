@@ -50,6 +50,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   var status: NSStatusItem?
   var prefsWindow: NSWindow? { didSet { WindowBridge.shared.report() } }
   var pins = [Pin]() { didSet { WindowBridge.shared.report() } }
+  var video: RecordingSession?
   var scrolling: ScrollSession?
   var selector: RegionSelector?
   var previous: NSRunningApplication?
@@ -192,8 +193,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       WindowBridge.shared.post(.restart)
       return
     }
-    guard !testing, !capturing, selector == nil, scrolling == nil, delayTimer == nil else {
-      notice("请先完成或取消截图")
+    guard !testing, video == nil, !capturing, selector == nil, scrolling == nil, delayTimer == nil else {
+      notice("请先完成或取消截图、录屏")
       return
     }
     guard pointoAlert("重启 Pointo？", "重启会关闭所有贴图。未保存的标注会在退出前询问。", ["重启", "取消"]) == 0 else { return }
@@ -215,6 +216,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if WindowBridge.child {
       WindowBridge.shared.post(.requestQuit)
+      return .terminateCancel
+    }
+    if video != nil {
+      cancelRemoteQuit()
+      notice("请先停止录屏并等待保存完成")
       return .terminateCancel
     }
     let updates = UpdateChecker.shared
@@ -259,30 +265,28 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         conflict ? "" : prefs.keys[action.title] ?? (tag == 3 ? "⌘O" : ""))
     }
     menu.autoenablesItems = false
+    if let video {
+      add(video.statusText, "record.circle", 66)
+      menu.items.last?.isEnabled = false
+      if video.phase == .live {
+        command(62)
+        add(video.showingTools ? "收起录屏工具栏" : "显示录屏工具栏", "pencil", 70)
+      }
+      if video.canCancel { add("取消录制…", "xmark.circle", 63) }
+      return
+    }
     if scrolling != nil {
       add("完成长截图", "checkmark.circle", 16)
       add("取消长截图", "xmark.circle", 17)
     } else if delayTimer != nil {
       add("取消延迟截图", "xmark.circle", 15)
-    } else {
-      if editor != nil || WindowBridge.shared.state?.editor == true {
-        command(5)
-      }
-      if prefs.allowRecovery && RecentEdit.shared.current != nil {
-        command(13)
-      }
     }
     if !menu.items.isEmpty { menu.addItem(.separator()) }
     command(0)
-    command(1)
-    command(3)
-    menu.addItem(.separator())
     command(11)
     if scrolling == nil { command(16) }
     command(12)
-    if RepeatArea.last != nil {
-      add("重新选择截图区域…", "viewfinder", 19)
-    }
+    add("重新选择截图区域", "viewfinder", 19)
     if delayTimer == nil {
       let parent = menu.addItem(withTitle: "延迟截图", action: nil, keyEquivalent: "")
       parent.setStatusSymbol("timer")
@@ -301,7 +305,33 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       }
     }
     menu.addItem(.separator())
+    command(60)
+    command(61)
+    add("录屏设置", "slider.horizontal.3", 64)
+    let recordingMenu = NSMenu()
+    recordingMenu.autoenablesItems = false
+    menu.items.last?.submenu = recordingMenu
+    let settings = RecordingOptions.load()
+    for (tag, title, enabled) in [(67, "录制麦克风", settings.microphone),
+      (68, "录制系统声音", settings.audio), (69, "录制鼠标点击", settings.clicks)] {
+      let item = recordingMenu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+      item.tag = tag
+      item.state = enabled ? .on : .off
+      // A control handles its own clicks without ending AppKit menu tracking.
+      let row = NSView(frame: NSRect(x: 0, y: 0, width: 178, height: 30))
+      let toggle = NSButton(checkboxWithTitle: title, target: self, action: #selector(toggleRecordingOption(_:)))
+      toggle.frame = row.bounds.insetBy(dx: 12, dy: 2)
+      toggle.tag = tag
+      toggle.state = item.state
+      row.addSubview(toggle)
+      item.view = row
+    }
+    menu.addItem(.separator())
+    command(1)
     command(2)
+    command(3)
+    if editor != nil || WindowBridge.shared.state?.editor == true { command(5) }
+    if prefs.allowRecovery && RecentEdit.shared.current != nil { command(13) }
     if !pins.isEmpty || (WindowBridge.shared.state?.pins ?? 0) > 0 { command(4) }
     if WindowBridge.shared.state?.passThrough == true
       || pins.contains(where: { $0.panel.ignoresMouseEvents })
@@ -309,15 +339,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       add("恢复所有贴图的鼠标交互", "cursorarrow", 14)
     }
     menu.addItem(.separator())
-    if !prefs.hasGlobalShortcut {
-      add("设置快捷键…", "keyboard", 6)
-    }
     add("设置…", "gearshape", 8, "⌘,")
     if let version = UpdateChecker.shared.available {
       add("查看新版本 " + version + "…", "arrow.down.circle", 18)
     }
     add("关于 Pointo", "info.circle", 9)
-    menu.addItem(.separator())
     add("退出 Pointo", "power", 10, "⌘Q")
     for item in menu.items where !item.isSeparatorItem {
       item.isEnabled = canInvoke(item.tag)
@@ -325,9 +351,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   }
   func canInvoke(_ tag: Int) -> Bool {
     guard NSApp.modalWindow == nil, selector == nil, !capturing else { return false }
+    if let video { return ((tag == 62 || tag == 70) && video.phase == .live) || (tag == 63 && video.canCancel) }
     if tag == 10 { return true }
     if scrolling != nil { return tag == 16 || tag == 17 }
     return delayTimer == nil || tag == 15
+  }
+  @objc func toggleRecordingOption(_ sender: NSButton) {
+    invoke(sender.tag)
+    let settings = RecordingOptions.load()
+    let enabled = sender.tag == 67 ? settings.microphone : sender.tag == 68 ? settings.audio : settings.clicks
+    sender.state = enabled ? .on : .off
+    sender.superview?.enclosingMenuItem?.state = sender.state
   }
   @objc func menuAction(_ i: NSMenuItem) { invoke(i.tag) }
   func rememberApp() {
@@ -349,6 +383,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   }
   func invoke(_ i: Int) {
     guard NSApp.modalWindow == nil, selector == nil, !capturing else { return }
+    if let video {
+      if i == 70 { video.toggleTools() }
+      else if i == 62 { video.stop() }
+      else if i == 63 { video.cancel() }
+      return
+    }
     if let scrolling, i != 10 {
       if i == 17 {
         scrolling.cancel()
@@ -369,7 +409,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
     guard delayTimer == nil else { return }
     rememberApp()
-    if [1, 2, 3].contains(i) || (WindowBridge.shared.remote && [4, 5, 14].contains(i)),
+    if [1, 2, 3, 65].contains(i) || (WindowBridge.shared.remote && [4, 5, 14].contains(i)),
       WindowBridge.shared.invoke(i)
     {
       return
@@ -377,6 +417,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     switch i {
     case 23, 25, 30: capture(delay: i - 20)
     case 43, 45, 50: capture(fullScreen: true, delay: i - 40)
+    case 67...69:
+      var options = RecordingOptions.load()
+      if i == 67 { options.microphone.toggle() }
+      if i == 68 { options.audio.toggle() }
+      if i == 69 { options.clicks.toggle() }
+      options.save()
+      RecordingPreferences.shared.refresh()
+      if WindowBridge.shared.remote { WindowBridge.shared.post(.videoOptionsChanged) }
+    case 60, 61: selectRecording(fullScreen: i == 61)
+    case 62: notice("当前没有正在录制的视频")
     case 0: capture()
     case 18:
       settings(.about)
@@ -413,7 +463,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       }
     case 13:
       guard prefs.allowRecovery else {
-        notice("请先在「标注与保存」开启「允许继续编辑上次图片」")
+        notice("请先在「截图」开启「允许继续编辑上次图片」")
         return
       }
       guard let draft = RecentEdit.shared.current else {
@@ -427,9 +477,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       NSApp.activate(ignoringOtherApps: true)
       editor.window.makeKeyAndOrderFront(nil)
     case 6: settings(.keys)
-    case 7:
-      settings(.extensions)
-      (prefsWindow?.contentView as? NSHostingView<SettingsView>)?.rootView.navigation.showFlows = true
+    case 7, 65:
+      settings(i == 65 ? .recording : .screenshot)
+      (prefsWindow?.contentView as? NSHostingView<SettingsView>)?.rootView.navigation.destination =
+        i == 65 ? "录制画面" : "截图快捷指令"
     case 8: settings(.general)
     case 9: settings(.about)
     default: break

@@ -104,6 +104,7 @@ enum WindowMessage: Codable {
   case state(WindowState)
   case host(HostState)
   case preferences, restore, quit, cancelled, idle
+  case videoOptionsChanged
   case clearDraft
   case draft(Sheet, String, URL?)
   case register(String, String)
