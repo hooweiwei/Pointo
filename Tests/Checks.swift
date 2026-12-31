@@ -1643,12 +1643,12 @@ func runChecks() {
   }
   check(
     menu.items.split(whereSeparator: { $0.isSeparatorItem }).map { $0.map(\.tag) } == [
-      [0, 11, 16, 72, 12, 0], [60, 61, 64], [1, 2, 3, 5], [8, 9, 10],
+      [0, 11, 16, 72, 12, 0], [60, 61, 64], [1, 2, 3, 5], [8, 9, 75, 10],
     ], "status menu groups")
   check(statusCommands.map(\.title) == [
     "框选或窗口截图", "全屏截图", "滚动长截图", "区域连续截图", "再截上次区域", "延迟截图",
     "框选或窗口录屏", "全屏录屏", "录屏设置", "标注剪贴板图片", "将剪贴板图片置顶",
-    "打开图片并标注…", "返回当前标注窗口", "设置…", "关于 Pointo", "退出 Pointo",
+    "打开图片并标注…", "返回当前标注窗口", "设置…", "关于 Pointo", "重启 Pointo", "退出 Pointo",
   ], "renamed menu retains actions")
   check(menu.item(withTag: 3)?.keyEquivalent == "o" && Set(globalActions.map(\.tag)).count == globalActions.count,
     "open retains local shortcut and global IDs are distinct")

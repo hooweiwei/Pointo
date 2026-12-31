@@ -85,10 +85,10 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 Pointo 2.0 起需要 macOS 15 或更高版本。macOS 14 用户请保留 [1.8.0](https://github.com/hooweiwei/Pointo/releases/tag/v1.8.0)，请勿升级至 2.x。
 
-| Mac 机型 | Pointo 2.2.7（Build 48） | 备用下载 |
+| Mac 机型 | Pointo 2.2.8（Build 49） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.7/Pointo-2.2.7-macOS-arm64.dmg)（5.6 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.7/Pointo-2.2.7-macOS-arm64.zip)（2.8 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.7/Pointo-2.2.7-macOS-x86_64.dmg)（5.8 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.7/Pointo-2.2.7-macOS-x86_64.zip)（2.8 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.8/Pointo-2.2.8-macOS-arm64.dmg)（5.6 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.8/Pointo-2.2.8-macOS-arm64.zip)（2.8 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.8/Pointo-2.2.8-macOS-x86_64.dmg)（5.8 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.8/Pointo-2.2.8-macOS-x86_64.zip)（2.8 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -96,7 +96,7 @@ Pointo 2.0 起需要 macOS 15 或更高版本。macOS 14 用户请保留 [1.8.0]
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v2.2.7)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v2.2.8)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 

@@ -348,7 +348,7 @@ final class WindowBridge {
     case .repair: ScreenAccess.shared.confirmRepair()
     case .restart:
       NSApp.activate(ignoringOtherApps: true)
-      c.restartForPermission()
+      c.restart()
     case .refresh:
       ScreenAccess.shared.refresh()
       publishHost()

@@ -159,7 +159,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
           return nil
         }
         if e.keyCode == 13, self.prefsWindow?.isKeyWindow == true {
-          self.prefsWindow?.close()
           return nil
         }
       }
@@ -188,7 +187,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   }
   func windowDidResignKey(_ notification: Notification) { prefs.recording = nil }
   private var restartRequested = false
-  func restartForPermission() {
+  func restart() {
     if WindowBridge.child {
       WindowBridge.shared.post(.restart)
       return
@@ -197,9 +196,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       notice("请先完成或取消截图、录屏")
       return
     }
+    guard !UpdateChecker.shared.installing, !ScreenAccess.shared.resetting else {
+      notice("请等待当前操作完成后再重启")
+      return
+    }
     guard pointoAlert("重启 Pointo？", "重启会关闭所有贴图。未保存的标注会在退出前询问。", ["重启", "取消"]) == 0 else { return }
     restartRequested = true
-    NSApp.terminate(nil)
+    NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
   }
   func cancelRemoteQuit() {
     restartRequested = false
@@ -209,8 +212,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     UpdateChecker.shared.staged?.discard()
     guard restartRequested else { return }
     let task = Process()
-    task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    task.arguments = ["-n", Bundle.main.bundleURL.path]
+    task.executableURL = URL(fileURLWithPath: "/bin/sh")
+    task.arguments = [
+      "-c",
+      """
+      while kill -0 "$1" 2>/dev/null; do sleep 0.1; done
+      exec /usr/bin/open -n "$2"
+      """,
+      "Pointo restart", String(getpid()), Bundle.main.bundleURL.path,
+    ]
     do { try task.run() } catch { pointoAlert("请手动重新打开 Pointo") }
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -224,7 +234,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       return .terminateCancel
     }
     let updates = UpdateChecker.shared
-    if updates.installing && !updates.restartPending { return .terminateCancel }
+    if updates.installing && !updates.restartPending {
+      cancelRemoteQuit()
+      return .terminateCancel
+    }
     if Flows.shared.running != nil {
       cancelRemoteQuit()
       pointoAlert("快捷指令正在运行", "请等待运行结束后退出。")
@@ -359,6 +372,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       add("查看新版本 " + version + "…", "arrow.down.circle", 18)
     }
     add("关于 Pointo", "info.circle", 9)
+    add("重启 Pointo", "arrow.clockwise", 75)
     add("退出 Pointo", "power", 10, "⌘Q")
     for item in menu.items where !item.isSeparatorItem {
       item.isEnabled = canInvoke(item.tag)
@@ -435,6 +449,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
     if i == 10 {
       NSApp.terminate(nil)
+      return
+    }
+    if i == 75 {
+      restart()
       return
     }
     guard delayTimer == nil else { return }

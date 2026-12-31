@@ -731,9 +731,15 @@ struct SettingsView: View {
       openSettings(type == .video ? "Privacy_Camera" : "Privacy_Microphone")
       return
     }
-    Task { @MainActor in
+    Task { @MainActor [weak window = controller.prefsWindow] in
       _ = await AVCaptureDevice.requestAccess(for: type)
+      guard let window, window === controller.prefsWindow else { return }
       refreshPermissions()
+      // The system prompt can hand focus back to the menu process.
+      if !window.isMiniaturized {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+      }
     }
   }
 
@@ -818,7 +824,7 @@ struct SettingsView: View {
       if access.needsRestart && !access.resetting {
         setting("已授权但仍无法截图？", "请先重启 Pointo，仍无法截图时再重置权限。") {
           HStack {
-            Button("重启 Pointo…") { controller.restartForPermission() }
+            Button("重启 Pointo…") { controller.restart() }
             Button("重置权限…") { access.confirmRepair() }
           }
         }
