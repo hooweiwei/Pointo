@@ -4,7 +4,11 @@ import AppKit
 // the mask, outline and annotation layer remain click-through during setup.
 final class RecordingMask: NSView {
   var cutout = CGRect.zero {
-    didSet { if cutout != oldValue { needsDisplay = true } }
+    didSet {
+      guard cutout != oldValue else { return }
+      // Outside the two cutouts the translucent shade is unchanged.
+      setNeedsDisplay(oldValue.union(cutout).insetBy(dx: -1, dy: -1))
+    }
   }
   override func draw(_ dirtyRect: NSRect) {
     NSColor.clear.setFill()
@@ -133,10 +137,16 @@ final class RecordingHandles {
     refreshOption()
   }
 
-  func layout(_ frame: CGRect, screen: NSScreen, movable: Bool, avoiding badges: [CGRect]) {
+  func layout(_ frame: CGRect, screen: NSScreen, movable: Bool, avoiding badges: [CGRect], native: Bool) {
     mask.cutout = frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
     shade.place(at: screen.frame)
     if !shade.isVisible { shade.orderFrontRegardless() }
+    if native {
+      watchOption(false)
+      interior = .null
+      for control in [grip, option] + edges { control.orderOut(nil) }
+      return
+    }
     // Prefer 5 pt outside and 3 pt inside. At a display edge keep all 8 pt reachable.
     let outer = frame.insetBy(dx: -5, dy: -5).intersection(screen.frame)
     let dx = min(8, outer.width / 2), dy = min(8, outer.height / 2)

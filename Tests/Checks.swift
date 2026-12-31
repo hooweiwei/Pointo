@@ -1625,7 +1625,7 @@ func runChecks() {
   let menu = NSMenu()
   controller.menuNeedsUpdate(menu)
   check(menu.items.first?.title == "框选或窗口截图" && menu.size.width >= 220, "status menu")
-  check(menu.item(withTag: 64)?.submenu?.items.filter { !$0.isSeparatorItem }.map(\.tag) == [67,68,69],
+  check(menu.item(withTag: 64)?.submenu?.items.filter { !$0.isSeparatorItem }.map(\.tag) == [67, 73, 68, 69, 74],
     "recording options submenu")
   let statusCommands = menu.items.filter { !$0.isSeparatorItem }
   check(statusCommands.allSatisfy { $0.image?.isValid == true }, "status menu symbols")
@@ -1643,10 +1643,10 @@ func runChecks() {
   }
   check(
     menu.items.split(whereSeparator: { $0.isSeparatorItem }).map { $0.map(\.tag) } == [
-      [0, 11, 16, 12, 19, 0], [60, 61, 64], [1, 2, 3, 5], [8, 9, 10],
+      [0, 11, 16, 72, 12, 0], [60, 61, 64], [1, 2, 3, 5], [8, 9, 10],
     ], "status menu groups")
   check(statusCommands.map(\.title) == [
-    "框选或窗口截图", "全屏截图", "滚动长截图", "重复截取上次区域", "重新选择截图区域", "延迟截图",
+    "框选或窗口截图", "全屏截图", "滚动长截图", "区域连续截图", "再截上次区域", "延迟截图",
     "框选或窗口录屏", "全屏录屏", "录屏设置", "标注剪贴板图片", "将剪贴板图片置顶",
     "打开图片并标注…", "返回当前标注窗口", "设置…", "关于 Pointo", "退出 Pointo",
   ], "renamed menu retains actions")
@@ -1659,12 +1659,12 @@ func runChecks() {
   pref.keys["打开图片并标注"] = nil
   RepeatArea.last = area
   controller.menuNeedsUpdate(menu)
-  check(menu.item(withTag: 19)?.isEnabled == true, "reselect existing area")
+  check(menu.item(withTag: 72)?.isEnabled == true && menu.item(withTag: 19) == nil, "start continuous selection")
   RepeatArea.last = nil
   pref.autoRepeat = true
   controller.delayTimer = Timer(timeInterval: 5, repeats: false) { _ in }
   controller.menuNeedsUpdate(menu)
-  check(menu.item(withTag: 12)?.title == "重复截取并自动保存" &&
+  check(menu.item(withTag: 12)?.title == "再截上次区域" && menu.item(withTag: 12)?.toolTip?.contains("自动保存") == true &&
     menu.items.filter { !$0.isSeparatorItem && $0.isEnabled }.map(\.tag) == [15, 10], "delay restrictions")
   controller.cancelDelay()
   pref.autoRepeat = false
@@ -1675,12 +1675,18 @@ func runChecks() {
       "recording defaults do not share media or capture audio")
     let rows = menu.item(withTag: 64)!.submenu!.items
     let boxes = rows.compactMap { $0.view?.subviews.first as? NSButton }
-    check(boxes.count == 3, "three persistent recording checkboxes")
+    check(!options.cameraEnabled && !options.shortcutsEnabled, "camera and shortcut overlays opt in")
+    check(boxes.map(\.title) == ["录制麦克风", "摄像头画中画", "录制系统声音", "录制鼠标点击", "录制快捷键"],
+      "recording defaults match toolbar order")
     for box in boxes { box.performClick(nil) }
     check(rows.allSatisfy { $0.state == .on } && RecordingOptions.load().clicks &&
       RecordingOptions.load().microphone, "toggle multiple options without rebuilding menu")
-    boxes[0].performClick(nil)
-    boxes[2].performClick(nil)
+    let saved = RecordingOptions.load()
+    check(saved.cameraEnabled && saved.shortcutsEnabled && RecordingPreferences.shared.value == saved,
+      "camera and shortcut defaults persist and sync")
+    for box in boxes where box.tag != 68 { box.performClick(nil) }
+    check(!RecordingOptions.load().cameraEnabled && !RecordingOptions.load().shortcutsEnabled,
+      "overlay defaults can be disabled independently of system audio")
     controller.menuNeedsUpdate(menu)
     check(RecordingPreferences.shared.value.audio &&
       menu.item(withTag: 64)?.submenu?.item(withTag: 68)?.state == .on, "system audio toggle synced")
@@ -1750,10 +1756,117 @@ func runChecks() {
     fullscreen.drag(to: CGPoint(x: 100,y: 0), bypass: true)
     fullscreen.drag(to: CGPoint(x: 130,y: 0), bypass: true)
     fullscreen.endDrag()
+    let overlay = NSApp.windows.first { $0.isVisible && $0.contentView is RecordingCanvas }
+    check(overlay?.frame.minX == display.frame.minX + 130, "drag flushes final edge on mouse up")
+    fullscreen.beginDrag([.minXEdge], at: .zero)
+    for x in 1...60 { fullscreen.drag(to: CGPoint(x: x, y: 0), bypass: true) }
+    pump()
+    check(overlay?.frame.minX == display.frame.minX + 190, "drag settles while pointer rests")
+    fullscreen.endDrag()
     check(fullscreen.mode.hasPrefix("区域录屏") && NSApp.windows.contains {
       ($0.contentView as? RecordingHandle)?.grip == true && $0.isVisible
     }, "full screen becomes a movable region in one drag")
     fullscreen.cancel()
+    let initial = CGRect(x: 50, y: 60, width: 480, height: 320)
+    let series = RecordingSession(target: .region(initial), screen: display,
+      id: CGMainDisplayID(), continuous: true)
+    controller.video = series
+    series.options.cameraEnabled = true
+    series.options.shortcutsEnabled = true
+    series.present()
+    check(!series.camera.enabled && !series.camera.starting && !series.shortcuts,
+      "continuous screenshots ignore recording overlay defaults")
+    pump()
+    controller.menuNeedsUpdate(menu)
+    check(menu.items.map(\.tag) == [66, 12, 19, 63] && controller.canInvoke(72)
+      && controller.canInvoke(12) && !controller.canInvoke(60), "continuous screenshot commands")
+    do {
+      let prefs = controller.prefs
+      let keys = prefs.keys, failures = prefs.failures
+      defer { prefs.keys = keys; prefs.failures = failures }
+      prefs.keys["区域连续截图"] = "⌥J"
+      prefs.keys["重复上次截图区域"] = "⌥K"
+      prefs.failures = []
+      controller.menuNeedsUpdate(menu)
+      check(prefs.continuousShortcut == "⌥J" && menu.item(withTag: 12)?.keyEquivalent == "j",
+        "continuous menu and toolbar prefer the continuous shortcut")
+      prefs.failures.insert("区域连续截图")
+      controller.menuNeedsUpdate(menu)
+      check(prefs.continuousShortcut == "⌥K" && menu.item(withTag: 12)?.keyEquivalent == "k",
+        "continuous menu and toolbar fall back to repeat shortcut")
+      prefs.failures.insert("重复上次截图区域")
+      controller.menuNeedsUpdate(menu)
+      check(menu.item(withTag: 12)?.keyEquivalent == "", "hide unavailable continuous shortcuts")
+    }
+    check(series.savedCount == 0 && series.shotFolder == RecordingSession.defaultShotFolder,
+      "no capture before explicit trigger")
+    if let panel = NSApp.windows.first(where: { $0.contentView is NSHostingView<RecordingControls> }) {
+      capture(panel.contentView!, "continuous-ready")
+      verifyGrip(panel) { series.layout() }
+    } else { check(false, "continuous controls visible") }
+    controller.invoke(19)
+    check(controller.selector?.view.continuous == true, "reselect fixed area")
+    controller.selector?.view.cancelOperation(nil)
+    if case .region(let rect) = series.target {
+      check(rect == initial && series.showingTools, "cancel reselect keeps active area")
+    } else { check(false, "expected fixed region") }
+    series.snapshotFixture = base.makeImage()!
+    func waitForShot() {
+      let deadline = Date().addingTimeInterval(4)
+      while series.savingShot && Date() < deadline { pump() }
+    }
+    pref.repeatFolder = movie
+    controller.invoke(12)
+    waitForShot()
+    check(series.savedCount == 0 && series.showingTools, "failed save does not count or close")
+    pref.repeatFolder = folder
+    let clipboardChange = NSPasteboard.general.changeCount
+    controller.invoke(12)
+    waitForShot()
+    check(series.savedCount == 1, "repeat hotkey saves current selection")
+    series.proportion((1, 1))
+    if case .region(let rect) = series.target {
+      check(rect.width == rect.height, "continuous ratio adjustment")
+    } else { check(false, "ratio keeps region") }
+    series.switchMode()
+    if case .region(let rect) = series.target {
+      check(rect.size == display.frame.size && series.savedCount == 1, "full screen preserves batch")
+    } else { check(false, "expected full screen") }
+    series.switchMode()
+    guard let picker = controller.selector else { check(false, "full screen returns to picker"); return }
+    let testWindow = NSWindow(contentRect: CGRect(x: display.frame.minX + 60,
+      y: display.frame.maxY - 340, width: 360, height: 240), styleMask: [.borderless],
+      backing: .buffered, defer: false)
+    testWindow.isReleasedWhenClosed = false
+    testWindow.orderFrontRegardless()
+    let windowID = CGWindowID(testWindow.windowNumber)
+    picker.view.hovered = SnapWindow(id: windowID, frame: CGRect(x: 60, y: 100, width: 360, height: 240))
+    picker.view.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: picker.window.windowNumber, context: nil, characters: "\r",
+      charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+    series.beginDrag([.maxXEdge], at: .zero)
+    series.drag(to: CGPoint(x: 40, y: 0), bypass: true)
+    series.endDrag()
+    check(testWindow.frame.width == 400, "continuous edge resizes bound window")
+    testWindow.setFrameOrigin(CGPoint(x: display.frame.minX + 80, y: testWindow.frame.minY))
+    pump()
+    if case .window(let window) = series.target {
+      check(window.id == windowID && window.frame.minX == 80 && window.frame.width == 400,
+        "continuous tracks native window movement and size")
+    } else { check(false, "continuous preserves window identity") }
+    series.switchMode()
+    testWindow.close()
+    pump()
+    check(series.savedCount == 1 && series.showingTools && controller.selector == nil, "switch releases window tracker")
+    controller.invoke(72)
+    controller.invoke(63)
+    check(series.savingShot && controller.video === series, "close waits for final write")
+    waitForShot()
+    let shots = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }
+    check(series.savedCount == 2 && shots.count == 2 && NSPasteboard.general.changeCount == clipboardChange,
+      "continuous saves distinct PNGs without clipboard changes")
+    check(controller.video == nil && RepeatArea.last == nil, "exit leaves ordinary repeat area alone")
+    pref.repeatFolder = nil
     let video = RecordingSession(target: .region(CGRect(x: 0, y: 0, width: 480, height: 320)),
       screen: activeScreen(), id: CGMainDisplayID())
     checkRecordingPaint(video)

@@ -62,6 +62,77 @@ struct RecordingControls: View {
     if session.phase == .paused && camera.enabled { return "暂停中仍在预览，点击关闭摄像头" }
     return "摄像头画中画"
   }
+  @ViewBuilder private func recordingActions(locked: Bool) -> some View {
+    Group {
+      option("录制麦克风", session.options.microphone ? "mic" : "mic-off", \.microphone)
+      option(cameraLabel,
+        Image(systemName: camera.enabled || camera.starting ? "video" : "video.slash"),
+        enabled: camera.enabled || camera.starting) { session.toggleCamera() }
+      option("录制系统声音", session.options.audio ? "sound" : "sound-off", \.audio)
+      option("录制鼠标点击", "click", \.clicks)
+      option("录制快捷键", "keys", enabled: session.shortcuts) {
+        session.toggleKeys()
+      }
+    }.disabled(!session.canConfigure)
+    toolbarDivider
+    icon("快照并保存到录屏文件夹  空格", glyph("camera")) { session.snapshot() }
+      .disabled(locked)
+    if session.phase == .ready {
+      Button {
+        delayOpen.toggle()
+      } label: {
+        HStack(spacing: 3) {
+          glyph("timer").resizable().frame(width: 20, height: 20)
+          Text(session.options.delay == 0 ? "无" : "\(session.options.delay)s")
+        }
+      }.buttonStyle(ToolbarButtonStyle(active: delayOpen, width: 53)).help("开始倒计时")
+        .popover(isPresented: $delayOpen) {
+          HStack {
+            ForEach([0, 3, 5, 10], id: \.self) { n in
+              Button(n == 0 ? "无" : "\(n)s") {
+                session.options.delay = n
+                delayOpen = false
+              }
+              .buttonStyle(ToolbarButtonStyle(active: n == session.options.delay))
+            }
+          }.padding(6)
+        }
+      Button {
+        session.begin()
+      } label: {
+        HStack(spacing: 6) {
+          Circle().fill(.red).frame(width: 12, height: 12)
+          Text("开始录制").fontWeight(.medium)
+        }
+      }.buttonStyle(ToolbarButtonStyle(active: false, width: 96)).help(session.mode).disabled(camera.starting)
+      icon("取消录制", glyph("close")) { session.cancel() }
+    } else {
+      Button { session.togglePause() } label: {
+        if session.phase == .pausing || session.phase == .resuming {
+          ProgressView().controlSize(.small)
+        } else {
+          Image(systemName: session.phase == .paused ? "play.fill" : "pause.fill")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(session.phase == .paused ? Color.orange : Color.primary)
+        }
+      }.buttonStyle(ToolbarButtonStyle(active: false))
+        .accessibilityLabel(session.pauseLabel).help(session.pauseLabel)
+        .disabled(!session.canTogglePause)
+      Button {
+        session.stop()
+      } label: {
+        HStack(spacing: 6) {
+          RoundedRectangle(cornerRadius: 3).fill(.red).frame(width: 14, height: 14)
+          Text(session.timeText).font(.system(size: 13, weight: .medium).monospacedDigit())
+        }
+      }.buttonStyle(ToolbarButtonStyle(active: false, width: 94)).help("停止录屏并保存")
+        .accessibilityLabel(
+          "停止录屏并保存")
+        .disabled(!session.canStop)
+      icon("收起录屏工具栏", glyph("close")) { session.toggleTools() }.disabled(!session.canStop)
+    }
+  }
+
   @State private var delayOpen = false
   var body: some View {
     toolbarRow(shadow: false) {
@@ -108,73 +179,10 @@ struct RecordingControls: View {
             toolbarDivider
           }
         }.disabled(locked)
-        Group {
-          option("录制麦克风", session.options.microphone ? "mic" : "mic-off", \.microphone)
-          option(cameraLabel,
-            Image(systemName: camera.enabled || camera.starting ? "video" : "video.slash"),
-            enabled: camera.enabled || camera.starting) { session.toggleCamera() }
-          option("录制系统声音", session.options.audio ? "sound" : "sound-off", \.audio)
-          option("录制鼠标点击", "click", \.clicks)
-          option("显示快捷键（⌘ 或 ⌃ 组合键）", "keys", enabled: session.shortcuts) {
-            session.toggleKeys()
-          }
-        }.disabled(!session.canConfigure)
-        toolbarDivider
-        icon("快照并保存到录屏文件夹  空格", glyph("camera")) { session.snapshot() }
-          .disabled(locked)
-        if session.phase == .ready {
-          Button {
-            delayOpen.toggle()
-          } label: {
-            HStack(spacing: 3) {
-              glyph("timer").resizable().frame(width: 20, height: 20)
-              Text(session.options.delay == 0 ? "无" : "\(session.options.delay)s")
-            }
-          }.buttonStyle(ToolbarButtonStyle(active: delayOpen, width: 53)).help("开始倒计时")
-            .popover(isPresented: $delayOpen) {
-              HStack {
-                ForEach([0, 3, 5, 10], id: \.self) { n in
-                  Button(n == 0 ? "无" : "\(n)s") {
-                    session.options.delay = n
-                    delayOpen = false
-                  }
-                  .buttonStyle(ToolbarButtonStyle(active: n == session.options.delay))
-                }
-              }.padding(6)
-            }
-          Button {
-            session.begin()
-          } label: {
-            HStack(spacing: 6) {
-              Circle().fill(.red).frame(width: 12, height: 12)
-              Text("开始录制").fontWeight(.medium)
-            }
-          }.buttonStyle(ToolbarButtonStyle(active: false, width: 96)).help(session.mode).disabled(camera.starting)
-          icon("取消录制", glyph("close")) { session.cancel() }
+        if session.continuous {
+          ContinuousActions(session: session)
         } else {
-          Button { session.togglePause() } label: {
-            if session.phase == .pausing || session.phase == .resuming {
-              ProgressView().controlSize(.small)
-            } else {
-              Image(systemName: session.phase == .paused ? "play.fill" : "pause.fill")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(session.phase == .paused ? Color.orange : Color.primary)
-            }
-          }.buttonStyle(ToolbarButtonStyle(active: false))
-            .accessibilityLabel(session.pauseLabel).help(session.pauseLabel)
-            .disabled(!session.canTogglePause)
-          Button {
-            session.stop()
-          } label: {
-            HStack(spacing: 6) {
-              RoundedRectangle(cornerRadius: 3).fill(.red).frame(width: 14, height: 14)
-              Text(session.timeText).font(.system(size: 13, weight: .medium).monospacedDigit())
-            }
-          }.buttonStyle(ToolbarButtonStyle(active: false, width: 94)).help("结束录制并保存")
-            .accessibilityLabel(
-              "结束录制并保存")
-            .disabled(!session.canStop)
-          icon("收起录屏工具栏", glyph("close")) { session.toggleTools() }.disabled(!session.canStop)
+          recordingActions(locked: locked)
         }
       } else {
         Text(session.statusText).font(.headline.monospacedDigit()).padding(.horizontal, 12)
@@ -184,6 +192,54 @@ struct RecordingControls: View {
       }
     }.environment(\.toolbarTheme, Preferences.shared.theme)
       .preferredColorScheme(.dark).environment(\.colorScheme, .dark)
+  }
+}
+
+private struct ContinuousActions: View {
+  @ObservedObject var session: RecordingSession
+  @ObservedObject var prefs = Preferences.shared
+  private var panel: NSPanel { session.panel }
+  @State private var focused = true
+
+  private var shortcut: String {
+    focused ? "空格" : prefs.continuousShortcut
+  }
+
+  var body: some View {
+    Group {
+      Button { session.chooseShotFolder() } label: {
+        Label(session.shotFolder.lastPathComponent, systemImage: "folder")
+          .lineLimit(1).truncationMode(.middle).frame(maxWidth: 94)
+      }
+      .buttonStyle(ToolbarButtonStyle(active: false, width: 104))
+      .help("更改保存位置 · " + session.shotFolder.path)
+      .disabled(session.savingShot)
+      toolbarDivider
+      Button { session.snapshot() } label: {
+        HStack(spacing: 5) {
+          Image(nsImage: ToolbarImages.load("camera", family: "Hugeicons/Recording"))
+            .renderingMode(.template).resizable().frame(width: 20, height: 20)
+          Text("截图")
+          if !shortcut.isEmpty { Text(shortcut).font(.caption).opacity(0.85) }
+        }
+      }
+      .buttonStyle(ToolbarButtonStyle(active: true, width: 104))
+      .disabled(session.savingShot)
+      .help("每次保存一张 PNG，工具栏聚焦时可按空格")
+      Text(session.savingShot ? "保存中…" : "已存 \(session.savedCount) 张")
+        .monospacedDigit().frame(width: 88)
+      toolbarDivider
+      Button { session.cancel() } label: {
+        Image(nsImage: ToolbarImages.load("close", family: "Hugeicons/Recording"))
+          .renderingMode(.template).resizable().frame(width: 20, height: 20)
+      }
+      .buttonStyle(ToolbarButtonStyle(active: false))
+      .help("结束区域连续截图 · Esc")
+    }
+    .font(.system(size: 13, weight: .medium))
+    .onAppear { focused = panel.isKeyWindow }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: panel)) { _ in focused = true }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: panel)) { _ in focused = false }
   }
 }
 
@@ -218,6 +274,7 @@ struct RecordingResult: View {
   @State private var duration = ""
   @State private var choices: [Flow] = []
   @State private var loading = false
+  @State private var loaded = false
 
   var body: some View {
     VStack(spacing: 10) {
@@ -256,31 +313,38 @@ struct RecordingResult: View {
         }
         Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
         Menu("快捷指令") {
-          if choices.isEmpty { Text(loading ? "读取中…" : "未载入视频指令") }
+          if choices.isEmpty { Text(loading ? "读取中…" : loaded ? "未找到快捷指令" : "未载入视频指令") }
           ForEach(choices) { item in
             Button(item.name) { VideoFlow.run(item, file: file) }
           }
           Divider()
-          Button(choices.isEmpty ? "读取系统快捷指令…" : "刷新列表") {
+          Button(loaded ? "刷新列表" : "读取系统快捷指令…") {
             loading = true
             Task {
               defer { loading = false }
               do {
                 choices = try await VideoFlow.catalog()
-                defaults.set(true, forKey: "videoCatalogRequested")
+                loaded = true
               } catch { pointoAlert("无法读取快捷指令", error.localizedDescription) }
             }
           }.disabled(loading)
-          Button("录屏设置…") { controller.invoke(65) }
+          Button("录屏快捷指令设置…") { controller.invoke(65) }
         }.fixedSize()
       }
     }.padding(14)
       .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+      .onReceive(VideoFlow.catalogUpdates) { list in
+        choices = list
+        loaded = true
+      }
       .task {
-        if !testing && defaults.bool(forKey: "videoCatalogRequested") {
+        if !testing && VideoFlow.hasReadCatalog {
           loading = true
-          choices = (try? await VideoFlow.catalog()) ?? []
-          loading = false
+          defer { loading = false }
+          if let list = try? await VideoFlow.catalog(), !loaded {
+            choices = list
+            loaded = true
+          }
         }
       }
       .task {

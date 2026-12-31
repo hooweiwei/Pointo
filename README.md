@@ -69,26 +69,26 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 | 项目 | 实测结果 |
 | --- | --- |
-| DMG 安装包 | arm64 约 5.1 MiB，x86_64 约 5.2 MiB |
-| 只驻留菜单栏 | 内存足迹 13–14 MB |
+| DMG 安装包 | arm64 约 5.6 MiB，x86_64 约 5.8 MiB |
+| 只驻留菜单栏 | 内存足迹约 15 MB |
 | 菜单栏待机 CPU | 60 秒内累计 CPU 时间增加约 0.01 秒 |
 
 1.4.8 起，设置与编辑器共用按需启动的界面进程。关闭最后一个窗口且没有贴图或运行中的快捷指令后，约 5 秒退出界面进程。连续截图会复用该进程。[查看关窗后的内存实测](Docs/process-isolation.md)
 
-驻留测试使用 Apple M5、16 GB、macOS 27.3.1 和 1.4.6 arm64 发布包副本，关闭自动检查更新，未打开编辑或设置窗口，连续采样 60 秒。使用后的占用通常更高。历史版本 1.4.3 依次浏览六页设置三轮，关窗约 29 秒后的内存足迹为 38.83 MiB。完整测量条件、历史基准与复测方法见[性能实测](Docs/performance.md)。
+驻留测试使用 Apple M5、16 GB、macOS 27.3.1 和 2.2.7 arm64 发布包副本，关闭自动检查更新，未打开编辑或设置窗口，连续采样 60 秒。使用后的占用通常更高。历史版本 1.4.3 依次浏览六页设置三轮，关窗约 29 秒后的内存足迹为 38.83 MiB。完整测量条件、历史基准与复测方法见[性能实测](Docs/performance.md)。
 
 ## 屏幕录制
 
-在 Pointo 菜单中选择「框选或窗口录屏」或「全屏录屏」。窗口、框选和全屏模式均可点击摄像头按钮加入讲师画中画，拖动头像即可调整位置。摄像头默认关闭，麦克风单独控制。长时间授课可在「设置 → 录屏 → 摄像头」开启低功耗画中画。确认声音和画面后点「开始录制」。暂停时可继续或直接保存。已开启的摄像头会保持本地预览，可随时手动关闭。结束时点击菜单栏的 Pointo 图标，选择「停止录屏并保存」。默认保存在个人「影片」文件夹。设置位于「录屏」。详见[录屏和快捷指令指南](Docs/recording.md)。
+在 Pointo 菜单中选择「框选或窗口录屏」或「全屏录屏」。窗口、框选和全屏模式均可点击摄像头按钮加入讲师画中画，拖动头像即可调整位置。菜单栏「录屏设置」会记住麦克风、摄像头画中画、系统声音、鼠标点击和快捷键的录制偏好。摄像头和快捷键初始关闭，工具栏调整仅影响本次。长时间授课可在「设置 → 录屏 → 摄像头」开启低功耗画中画。确认声音和画面后点「开始录制」。暂停时可继续或直接保存。已开启的摄像头会保持本地预览，可随时手动关闭。结束时点击菜单栏的 Pointo 图标，选择「停止录屏并保存」。默认保存在个人「影片」文件夹。设置位于「录屏」。详见[录屏和快捷指令指南](Docs/recording.md)。
 
 ## 安装与第一张图
 
 Pointo 2.0 起需要 macOS 15 或更高版本。macOS 14 用户请保留 [1.8.0](https://github.com/hooweiwei/Pointo/releases/tag/v1.8.0)，请勿升级至 2.x。
 
-| Mac 机型 | Pointo 2.2.6（Build 47） | 备用下载 |
+| Mac 机型 | Pointo 2.2.7（Build 48） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.6/Pointo-2.2.6-macOS-arm64.dmg)（5.6 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.6/Pointo-2.2.6-macOS-arm64.zip)（2.7 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.6/Pointo-2.2.6-macOS-x86_64.dmg)（5.7 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.6/Pointo-2.2.6-macOS-x86_64.zip)（2.8 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.7/Pointo-2.2.7-macOS-arm64.dmg)（5.6 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.7/Pointo-2.2.7-macOS-arm64.zip)（2.8 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.7/Pointo-2.2.7-macOS-x86_64.dmg)（5.8 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.7/Pointo-2.2.7-macOS-x86_64.zip)（2.8 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -96,7 +96,7 @@ Pointo 2.0 起需要 macOS 15 或更高版本。macOS 14 用户请保留 [1.8.0]
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v2.2.6)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v2.2.7)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 
@@ -124,6 +124,7 @@ Pointo 常驻菜单栏，隐藏图标后重新打开应用即可进入设置。�
 
 - **沿用系统截图**　按 ⌃⇧⌘4 将选区截到剪贴板，点菜单栏的「标注剪贴板图片」。也可以用「打开图片并标注…」编辑本地文件。这两种方式都不需要给 Pointo 录屏权限。
 - **直接截图**　点击「框选或窗口截图」，首次按提示允许屏幕录制。单击高亮窗口，或拖动框选。拖动中按 ⇧ 画正方形，按 ⌥ 从中心绘制，两键可组合。空格切换窗口吸附，Esc 取消。菜单栏还支持全屏和延迟截图。全新安装不占用全局快捷键，可在「设置 → 快捷键 → 全局操作」绑定。
+- **区域连续截图**　在菜单栏选「区域连续截图」，框选一次后点击「截图」或在工具栏聚焦时按空格，每次自动保存一张 PNG。切换到其他应用时，可用已绑定的全局快捷键。只需重截一次可选「再截上次区域」。[查看操作指南](Docs/capture-workflow.md)
 - **找回标注**　可为「打开图片并标注」「返回当前标注窗口」「继续编辑上次图片」分别绑定全局快捷键。继续编辑需在「截图」开启恢复，默认关闭。最多暂存 10 分钟，包含遮挡前原图，可点「立即清除」移除恢复记录。
 
 ## 权限与文件

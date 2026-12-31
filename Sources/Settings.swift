@@ -499,7 +499,7 @@ final class SettingsNavigation: ObservableObject {
   @Published var destination: String?
   var groups: [String] {
     switch page {
-    case .screenshot: return ["图片保存", "重复截图", "文件命名", "自动关闭标注窗口", "编辑恢复", "识别与翻译", "截图快捷指令"]
+    case .screenshot: return ["图片保存", "区域连续截图", "文件命名", "自动关闭标注窗口", "编辑恢复", "识别与翻译", "截图快捷指令"]
     case .recording: return ["录制画面", "声音", "摄像头", "视频与快照", "录屏快捷指令"]
     default: return []
     }
@@ -806,7 +806,7 @@ struct SettingsView: View {
       permission("麦克风", "录制讲解声音。", allowed: microphoneAllowed) {
         mediaPermission(.audio, enabled: $0)
       }
-      permission("辅助功能", "长截图自动滚动和录屏显示快捷键。", allowed: accessibilityAllowed) { _ in
+      permission("辅助功能", "联动调整其他应用窗口、长截图自动滚动和录制快捷键。", allowed: accessibilityAllowed) { _ in
         if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
         openSettings("Privacy_Accessibility")
       }
@@ -878,7 +878,7 @@ struct SettingsView: View {
     }
   }
   private var reference: [(String, String)] {
-    var items = [("截图或录屏选区时切换窗口识别", "空格"), ("录制前切换全屏与框选模式", "F"), ("录屏工具栏或选区聚焦时拍摄快照", "空格")]
+    var items = [("截图或录屏选区时切换窗口识别", "空格"), ("连续截图选区时复用上次区域（有可用记录时）", "R"), ("连续截图或录制前切换全屏与框选模式", "F"), ("连续截图工具栏聚焦时截图并保存", "空格"), ("录屏工具栏或选区聚焦时拍摄快照", "空格")]
     if !p.keys.values.contains("F") { items.append(("框选后改截全屏", "F")) }
     if !p.keys.values.contains("S") { items.append(("框选后开始长截图", "S")) }
     return items + [
@@ -967,16 +967,16 @@ struct SettingsView: View {
       }
     }
   }
-  func chooseRepeatFolder() {
+  func chooseRepeatFolder(enable: Bool = false) {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.canCreateDirectories = true
     panel.directoryURL = p.repeatFolder ?? folder
-    panel.prompt = "选择并开启自动保存"
+    panel.prompt = enable ? "选择并开启自动保存" : "选择"
     if panel.runModal() == .OK, let url = panel.url {
       p.repeatFolder = url
-      p.autoRepeat = true
+      if enable { p.autoRepeat = true }
     }
   }
   @ViewBuilder var screenshot: some View {
@@ -1005,26 +1005,30 @@ struct SettingsView: View {
             }), label: "手动保存时默认打开")
       }
     }
-    card("重复截图") {
+    card("区域连续截图") {
+      let destination = p.repeatFolder ?? RecordingSession.defaultShotFolder
+      setting("保存到  ·  " + destination.lastPathComponent, "框选一次，每次截图自动保存一张 PNG，不修改剪贴板。") {
+        Button("选择文件夹…") { chooseRepeatFolder() }.help(destination.path)
+      }
+      setting("区域连续截图", "首次按快捷键框选，之后每按一次保存一张。") {
+        Button(p.keys["区域连续截图"] ?? "设置快捷键…") {
+          navigation.locateShortcut("区域连续截图")
+        }
+      }
       switchRow(
-        "自动保存重复截图", "仅重复截图时直接保存 PNG，跳过标注，不修改剪贴板。",
+        "再截上次区域时也自动保存", "开启后使用上方文件夹，跳过标注。关闭不影响连续截图。",
         Binding(
           get: { p.autoRepeat },
           set: { value in
-            if value && p.repeatFolder == nil { chooseRepeatFolder() } else { p.autoRepeat = value }
+            if value && p.repeatFolder == nil { chooseRepeatFolder(enable: true) } else { p.autoRepeat = value }
           }))
-      if p.autoRepeat {
-        setting(p.repeatFolder.map { "保存到  ·  " + $0.lastPathComponent } ?? "自动保存位置") {
-          Button("选择文件夹…") { chooseRepeatFolder() }.help(p.repeatFolder?.path ?? "未选择")
-        }
-      }
-      setting("截图区域") {
+      setting("上次截图区域") {
         Button("重置区域") {
           RepeatArea.last = nil
-          notice("下次重复截图时重新框选")
+          notice("下次再截时重新框选")
         }
       }
-      setting("全局快捷键") {
+      setting("再截上次区域", "连续截图期间，此快捷键截取当前固定区域。") {
         Button(p.keys["重复上次截图区域"] ?? "设置快捷键…") {
           navigation.locateShortcut("重复上次截图区域")
         }
@@ -1117,7 +1121,7 @@ struct SettingsView: View {
         Button("刷新列表") { flows.reload() }.buttonStyle(.bordered).disabled(flows.loading)
       }
     }
-    info("从 Pointo 移除指令不会删除系统里的快捷指令。视频自动化请在「录屏设置」中配置。")
+    info("从 Pointo 移除指令不会删除系统里的快捷指令。视频自动化请前往「设置 → 录屏 → 录屏快捷指令」配置。")
   }
   func smallButton(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
     Button(action: run) {

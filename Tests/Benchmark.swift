@@ -29,6 +29,38 @@ func runChecks() {
   }
   pump(1)
   report("cold")
+  if mode == "selection" {
+    let session = RecordingSession(target: .region(CGRect(x: 80, y: 100, width: 640, height: 360)),
+      screen: activeScreen(), id: CGMainDisplayID())
+    session.present()
+    pump(0.5)
+    report("ready")
+    func measure(_ label: String, _ body: () -> Void) {
+      let start = ProcessInfo.processInfo.systemUptime
+      let cpu = clock()
+      body()
+      print(label, String(format: "%.2f ms wall, %.2f ms CPU",
+        (ProcessInfo.processInfo.systemUptime - start) * 1000,
+        Double(clock() - cpu) * 1000 / Double(CLOCKS_PER_SEC)))
+    }
+    measure("idle") { pump(3) }
+    measure("layout-500") {
+      for _ in 0..<500 { autoreleasepool { session.layout() } }
+    }
+    measure("move-200") {
+      session.beginDrag([], at: .zero)
+      for i in 1...200 {
+        autoreleasepool { session.drag(to: CGPoint(x: i % 100, y: i % 80), bypass: true) }
+      }
+      session.endDrag()
+    }
+    pump(0.3)
+    report("active")
+    session.cancel()
+    pump(0.5)
+    report("closed")
+    return
+  }
   if mode == "document" {
     let source = CGContext(data: nil, width: 1362, height: 5261, bitsPerComponent: 8,
       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

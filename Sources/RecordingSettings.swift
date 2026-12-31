@@ -11,6 +11,26 @@ struct RecordingOptions: Codable, Equatable {
   var device = ""
   var hideBorder: Bool?
   var camera: CameraStyle?
+  // Older preferences omit these keys. Keep the initial state off when decoding them.
+  private var cameraOnByDefault: Bool?
+  private var shortcutsOnByDefault: Bool?
+  var cameraEnabled: Bool {
+    get { cameraOnByDefault == true }
+    set { cameraOnByDefault = newValue ? true : nil }
+  }
+  var shortcutsEnabled: Bool {
+    get { shortcutsOnByDefault == true }
+    set { shortcutsOnByDefault = newValue ? true : nil }
+  }
+
+  static let menuOptions: [(tag: Int, title: String, key: WritableKeyPath<Self, Bool>)] = [
+    (67, "录制麦克风", \.microphone),
+    (73, "摄像头画中画", \.cameraEnabled),
+    (68, "录制系统声音", \.audio),
+    (69, "录制鼠标点击", \.clicks),
+    (74, "录制快捷键", \.shortcutsEnabled),
+  ]
+
   var preview = true
   var directory: URL?
   var automaticID = ""
@@ -71,6 +91,9 @@ struct RecordingSettings: View {
       }
       Toggle("显示鼠标指针", isOn: $preferences.value.cursor)
       Toggle("录制鼠标点击", isOn: $preferences.value.clicks)
+      Toggle("录制快捷键", isOn: $preferences.value.shortcutsEnabled)
+      Text("需要辅助功能权限。视频中只显示带 ⌘ 或 ⌃ 的字母、数字组合键。")
+        .font(.callout).foregroundStyle(.secondary)
       Toggle(
         "录制时显示红色边框",
         isOn: Binding(
@@ -93,7 +116,7 @@ struct RecordingSettings: View {
       Text("工具栏中的声音开关只影响本次录制。首次启用麦克风时，系统会请求使用权限。")
         .font(.callout).foregroundStyle(.secondary)
     }
-    CameraSettings(style: Binding(get: { options.camera ?? CameraStyle() },
+    CameraSettings(enabled: $preferences.value.cameraEnabled, style: Binding(get: { options.camera ?? CameraStyle() },
       set: { preferences.value.camera = $0 }))
     Section(header: SettingsGroupTitle("视频与快照")) {
       LabeledContent("保存位置") {
@@ -153,6 +176,7 @@ struct RecordingSettings: View {
         let list = try await VideoFlow.catalog()
         guard !Task.isCancelled else { return }
         choices = list
+        VideoFlow.publishCatalog(list)
         message = list.isEmpty ? "未找到快捷指令" : ""
         if !options.automaticID.isEmpty
           && !list.contains(where: {
@@ -168,10 +192,14 @@ struct RecordingSettings: View {
 }
 
 private struct CameraSettings: View {
+  @Binding var enabled: Bool
   @Binding var style: CameraStyle
   @State private var devices: [AVCaptureDevice] = []
   var body: some View {
     Section(header: SettingsGroupTitle("摄像头")) {
+      Toggle("摄像头画中画", isOn: $enabled)
+      Text("开启后，进入录屏准备界面时自动预览。画中画会出现在视频和录屏快照中。")
+        .font(.callout).foregroundStyle(.secondary)
       Picker("摄像头设备", selection: $style.device) {
         Text("系统默认").tag("")
         ForEach(devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }

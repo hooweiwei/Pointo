@@ -245,6 +245,10 @@ final class WindowBridge {
   private func receiveChild(_ packet: WindowPacket) {
     let c = controller
     switch packet.message {
+    case .repeatFolderChanged:
+      defaults.synchronize()
+      let folder = defaults.url(forKey: "repeatFolder")
+      if c.prefs.repeatFolder != folder { c.prefs.repeatFolder = folder }
     case .videoOptionsChanged: RecordingPreferences.shared.refresh()
     case .settings(let name):
       if let page = Page(rawValue: name) { c.settings(page) }
@@ -327,6 +331,7 @@ final class WindowBridge {
     case .exiting:
       exiting = true
       approved = true
+    case .videoCatalog(let list): VideoFlow.publishCatalog(list)
     case .preferences: c.prefs.refreshHost()
     case .register(let name, let key):
       let ok = c.prefs.register(name, key)

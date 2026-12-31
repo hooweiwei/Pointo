@@ -51,8 +51,29 @@ func runChecks() {
                         width: window.frame.width, height: window.frame.height)
       controller.prefsWindow = window
       defer { controller.prefsWindow = nil }
+      let selection = CaptureTarget.window(SnapWindow(id: CGWindowID(window.windowNumber), frame: rect))
+      if CGPreflightScreenCaptureAccess() {
+        let series = RecordingSession(target: selection, screen: screen, id: CGMainDisplayID(), continuous: true)
+        controller.prefs.repeatFolder = dir
+        controller.video = series
+        series.present()
+        try await Task.sleep(for: .milliseconds(150))
+        controller.invoke(12)
+        for _ in 0..<100 where series.savingShot { try await Task.sleep(for: .milliseconds(50)) }
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        guard series.savedCount == 1, let png = files.first(where: { $0.pathExtension == "png" }),
+          let bitmap = NSBitmapImageRep(data: try Data(contentsOf: png)),
+          bitmap.pixelsWide == Int(rect.width * screen.backingScaleFactor),
+          bitmap.pixelsHigh == Int(rect.height * screen.backingScaleFactor),
+          let center = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB),
+          center.blueComponent > center.redComponent
+        else { throw Failure("Continuous window PNG missing, wrong size, or covered by overlay") }
+        series.cancel()
+        controller.prefs.repeatFolder = nil
+        print("PASS continuous window PNG preserves dimensions and excludes overlapping panel")
+      }
       let session = RecordingSession(
-        target: .window(SnapWindow(id: CGWindowID(window.windowNumber), frame: rect)),
+        target: selection,
         screen: screen, id: CGMainDisplayID())
       controller.video = session
       let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

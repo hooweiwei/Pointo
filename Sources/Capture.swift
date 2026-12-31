@@ -150,6 +150,11 @@ enum CaptureTarget {
 }
 
 final class SelectionView: NSView {
+  var continuous = false
+  var previousRect: CGRect?
+  private var seriesHint: String {
+    (snapping ? "单击选窗口或拖动框选" : "拖动框选") + "，选好后按空格保存" + (previousRect == nil ? "" : " · R 使用上次区域")
+  }
   var recording = false
   var long = false
   var candidates: [SnapWindow] = []
@@ -233,7 +238,7 @@ final class SelectionView: NSView {
       let label =
         dragged
         ? "\(Int(r.width)) × \(Int(r.height))"
-        : (recording ? "单击录制窗口 · 拖动选择录屏区域" : long ? "单击选窗口 · 拖动框选正文" : "单击截窗口 · 拖动框选") + " · 空格关闭吸附 · Esc 取消"
+        : (continuous ? seriesHint : recording ? "单击录制窗口 · 拖动选择录屏区域" : long ? "单击选窗口 · 拖动框选正文" : "单击截窗口 · 拖动框选") + " · 空格关闭吸附 · Esc 取消"
       let attrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 12, weight: .medium),
         .foregroundColor: NSColor.white,
@@ -248,7 +253,7 @@ final class SelectionView: NSView {
       ).fill()
       (label as NSString).draw(at: pt, withAttributes: attrs)
     } else {
-      let label = (recording ? "拖动选择录屏区域" : long ? "框选滚动正文" : "拖动框选") + (snapping ? " · 单击选窗口" : " · 空格开启窗口吸附") + " · Esc 取消"
+      let label = (continuous ? seriesHint : recording ? "拖动选择录屏区域" : long ? "框选滚动正文" : "拖动框选") + (snapping ? (continuous ? "" : " · 单击选窗口") : " · 空格开启窗口吸附") + " · Esc 取消"
       let attrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 14, weight: .medium),
         .foregroundColor: NSColor.white,
@@ -299,7 +304,10 @@ final class SelectionView: NSView {
     }
   }
   override func keyDown(with event: NSEvent) {
-    if event.keyCode == 49 {
+    if event.keyCode == 15, continuous, let previousRect, startPoint == nil,
+      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+      onFinish?(.region(previousRect))
+    } else if event.keyCode == 49 {
       guard !event.isARepeat, startPoint == nil else { return }
       snapping.toggle()
       if snapping { candidates = loadWindows?() ?? [] }
@@ -379,10 +387,10 @@ final class RegionSelector: NSObject, NSWindowDelegate {
 
 extension AppController {
   func capture(
-    long: Bool = false, fullScreen: Bool = false, repeating: Bool = false, delay: Int = 0, chooseArea: Bool = false
+    long: Bool = false, fullScreen: Bool = false, repeating: Bool = false, delay: Int = 0
   ) {
     guard ScreenAccess.shared.canCapture() else { return }
-    if repeating, !chooseArea, let last = RepeatArea.last {
+    if repeating, let last = RepeatArea.last {
       for screen in NSScreen.screens {
         guard
           let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
@@ -503,7 +511,7 @@ extension AppController {
         RepeatArea.last = area
         if automatic {
           do {
-            guard let folder else { throw Failure("请在「截图 → 重复截图」中选择自动保存文件夹。") }
+            guard let folder else { throw Failure("请在「截图 → 区域连续截图」中选择自动保存文件夹。") }
             let url = try await Task.detached(priority: .userInitiated) {
               try writeUniquePNG(image, name: name, directory: folder)
             }.value

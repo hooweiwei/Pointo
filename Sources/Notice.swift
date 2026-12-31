@@ -28,6 +28,7 @@ enum NoticeKind {
 struct NoticeContent: View {
   let text: String
   let kind: NoticeKind
+  var reveal: URL? = nil
   var body: some View {
     HStack(spacing: 8) {
       Image(systemName: kind.symbol).foregroundStyle(kind.tint)
@@ -38,6 +39,12 @@ struct NoticeContent: View {
             (text as NSString).size(withAttributes: [
               .font: NSFont.systemFont(ofSize: 14, weight: .medium)
             ]).width) + 3))
+      if let reveal {
+        Button("在访达中查看") {
+          NSWorkspace.shared.activateFileViewerSelecting([reveal])
+          Notice.shared.panel.orderOut(nil)
+        }.buttonStyle(.link)
+      }
     }
     .font(.system(size: 14, weight: .medium))
     .padding(.horizontal, 17).padding(.vertical, 12)
@@ -94,10 +101,11 @@ final class Notice {
       Self.frame(size: size, anchor: anchor, screen: screen.visibleFrame), display: true)
   }
 
-  func present(_ text: String, kind: NoticeKind, editor: Editor?, anchor: CGRect?) {
+  func present(_ text: String, kind: NoticeKind, editor: Editor?, anchor: CGRect?, reveal: URL? = nil) {
     dismissal?.cancel()
     owner = editor?.window.isVisible == true ? editor : nil
-    let host = NSHostingView(rootView: NoticeContent(text: text, kind: kind))
+    panel.ignoresMouseEvents = reveal == nil
+    let host = NSHostingView(rootView: NoticeContent(text: text, kind: kind, reveal: reveal))
     let size = host.fittingSize
     panel.contentView = host
     position(owner.map { $0.window.convertToScreen($0.canvas.frame) } ?? anchor, size: size)
@@ -108,7 +116,7 @@ final class Notice {
       self?.owner = nil
     }
     dismissal = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + kind.duration, execute: work)
+    DispatchQueue.main.asyncAfter(deadline: .now() + (reveal == nil ? kind.duration : 4), execute: work)
   }
 }
 

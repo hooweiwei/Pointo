@@ -1,10 +1,27 @@
 import AppKit
+import Combine
 
 enum VideoFlow {
+  static let catalogUpdates = PassthroughSubject<[Flow], Never>()
+  static var hasReadCatalog: Bool { defaults.bool(forKey: "videoCatalogRequested") }
+
+  static func publishCatalog(_ list: [Flow]) {
+    if WindowBridge.child {
+      WindowBridge.shared.post(.videoCatalog(list))
+    } else {
+      catalogUpdates.send(list)
+    }
+  }
+
   static func catalog() async throws -> [Flow] {
-    try await Task.detached {
+    let list = try await Task.detached {
       Flows.parse(try Flows.command(["list", "--show-identifiers"]))
     }.value
+    if !hasReadCatalog {
+      defaults.set(true, forKey: "videoCatalogRequested")
+      defaults.synchronize()
+    }
+    return list
   }
 
   // A shortcut may move, replace or delete its input. Never hand it the original.

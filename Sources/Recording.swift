@@ -3,12 +3,9 @@ import ScreenCaptureKit
 import SwiftUI
 
 extension AppController {
-  func selectRecording(
-    fullScreen: Bool, display: NSScreen? = nil, previous: RecordingOptions? = nil,
-    shortcuts: Bool = false
-  ) {
+  func selectRecording(fullScreen: Bool, continuous: Bool = false) {
     guard video == nil, ScreenAccess.shared.canCapture() else { return }
-    let screen = display ?? activeScreen()
+    let screen = activeScreen()
     guard
       let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
         .uint32Value
@@ -20,20 +17,15 @@ extension AppController {
       guard let self else { return }
       self.selector = nil
       RecordingResult.dismiss()
-      let session = RecordingSession(target: target, screen: screen, id: id)
+      let session = RecordingSession(target: target, screen: screen, id: id, continuous: continuous)
       self.video = session
-      if let previous { session.options = previous }
       session.present()
-      if shortcuts { session.toggleKeys() }
     }
     if fullScreen {
       prepare(.region(CGRect(origin: .zero, size: screen.frame.size)))
       return
     }
-    let picker = RegionSelector(screen: screen)
-    picker.view.recording = true
-    picker.view.snapping = prefs.snapWindows
-    picker.view.loadWindows = { SnapWindow.candidates(display: CGDisplayBounds(id)) }
+    let picker = selectionPicker(screen: screen, id: id, continuous: continuous)
     picker.onCancel = { [weak self] in
       self?.selector = nil
       self?.restore()
@@ -41,6 +33,18 @@ extension AppController {
     picker.onFinish = prepare
     selector = picker
     picker.begin()
+  }
+  func selectionPicker(screen: NSScreen, id: CGDirectDisplayID, continuous: Bool) -> RegionSelector {
+    let picker = RegionSelector(screen: screen)
+    picker.view.recording = true
+    picker.view.continuous = continuous
+    if continuous, let last = RepeatArea.last,
+      last.matches(RepeatArea.identity(id), size: screen.frame.size, scale: screen.backingScaleFactor) {
+      picker.view.previousRect = last.rect
+    }
+    picker.view.snapping = prefs.snapWindows
+    picker.view.loadWindows = { SnapWindow.candidates(display: CGDisplayBounds(id)) }
+    return picker
   }
 }
 
@@ -52,8 +56,13 @@ final class RecordingSession: ObservableObject {
   private(set) var target: CaptureTarget
   private let screen: NSScreen
   private let id: CGDirectDisplayID
+  let continuous: Bool
+  @Published private(set) var savedCount = 0
+  @Published private(set) var savingShot = false
+  private var lastShot: URL?
+  private var closeAfterShot = false
   private let engine: RecordingChain
-  private let panel = ToolPanel(
+  let panel = ToolPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: false)
   private var outline: NSPanel?
@@ -101,7 +110,8 @@ final class RecordingSession: ObservableObject {
   }
 
   init(target: CaptureTarget, screen: NSScreen, id: CGDirectDisplayID,
-       engine: RecordingChain = RecordingChain()) {
+       engine: RecordingChain = RecordingChain(), continuous: Bool = false) {
+    self.continuous = continuous
     self.engine = engine
     self.target = target
     self.screen = screen
@@ -144,8 +154,12 @@ final class RecordingSession: ObservableObject {
   var requiresStatus: Bool { canStop || [.pausing, .resuming, .saving].contains(phase) }
   private var handles: RecordingHandles?
   private var gesture: RecordingDrag?
+  private var dragLayout: Timer?
+  private var nextDragLayout: TimeInterval = 0
+  private var dragInterval: TimeInterval = 0
   private var controlledWindow: RecordingWindow.Control?
   private var available = true
+  private var useNativeHandles = false
   private var editable: Bool { phase == .ready && canAnnotate && tool == nil && available }
 
   private let dimensions = NSTextField(labelWithString: "")
@@ -203,7 +217,7 @@ final class RecordingSession: ObservableObject {
       }
       guard self.phase == .ready else { return event }
       if event.keyCode == 3 {
-        self.switchMode()
+        if !event.isARepeat { self.switchMode() }
         return nil
       }
       if event.keyCode == 53 {
@@ -222,21 +236,27 @@ final class RecordingSession: ObservableObject {
   }
   private func positionBadges(_ visible: CGRect) {
     guard phase == .ready, badges.count == 2 else { return }
-    let size =
-      (try? RecordingSource.pixels(
+    let size = continuous
+      ? CGSize(width: frame.width * screen.backingScaleFactor, height: frame.height * screen.backingScaleFactor)
+      : (try? RecordingSource.pixels(
         frame.size, scale: screen.backingScaleFactor, quality: options.quality)) ?? frame.size
     let aspect = frame.width / max(frame.height, 1)
     let ratio = RecordingLayout.ratios.first { abs(aspect - CGFloat($0.0) / CGFloat($0.1)) < 0.001 }
     let label = ratio.map { "\($0.0):\($0.1)" } ?? String(format: "%.2f:1", aspect)
     if ratioName != label { ratioName = label }
     var prefix = ""
-    if case .window = target { prefix = "仅此窗口 · 开录后固定取景  ·  " }
+    if case .window = target {
+      prefix = continuous ? "仅此窗口  ·  " : "仅此窗口 · 开录后固定取景  ·  "
+    }
     let caption = prefix + "\(Int(size.width)) × \(Int(size.height))  ·  \(label)"
     if dimensions.stringValue != caption { dimensions.stringValue = caption }
-    let title = full ? "切换为框选或窗口录屏  F" : "切换为全屏录屏  F"
+    let action = continuous ? "截图" : "录屏"
+    let title = (full ? "切换为框选或窗口" : "切换为全屏") + action + "  F"
     if switcher.title != title { switcher.title = title }
-    let w = dimensions.intrinsicContentSize.width + 18
-    let r = switcher.intrinsicContentSize.width + 18
+    let labelSize = dimensions.intrinsicContentSize
+    let buttonSize = switcher.intrinsicContentSize
+    let w = labelSize.width + 18
+    let r = buttonSize.width + 18
     let x = min(max(visible.minX, frame.minX), visible.maxX - w - r - 8)
     let y = min(visible.maxY - 28, max(visible.minY, frame.maxY + 7))
     for (i, v, width, left) in [
@@ -245,21 +265,21 @@ final class RecordingSession: ObservableObject {
     ] {
       let badge = badges[i]
       badge.place(at: CGRect(x: left, y: y, width: width, height: 24))
-      v.frame = CGRect(
-        x: 4, y: (24 - v.intrinsicContentSize.height) / 2, width: width - 8,
-        height: v.intrinsicContentSize.height)
+      let height = i == 0 ? labelSize.height : buttonSize.height
+      let rect = CGRect(x: 4, y: (24 - height) / 2, width: width - 8, height: height)
+      if v.frame != rect { v.frame = rect }
       if !badge.isVisible { badge.orderFrontRegardless() }
     }
   }
-  @objc private func switchMode() {
-    guard phase == .ready else { return }
-    let wasFull = full
-    let saved = options
-    let keys = shortcuts
-    cancel()
-    controller.selectRecording(
-      fullScreen: !wasFull, display: screen, previous: saved, shortcuts: keys)
+  @objc func switchMode() {
+    guard phase == .ready, !savingShot, controller.selector == nil else { return }
+    if full {
+      reselect()
+    } else {
+      replaceSelection(.region(CGRect(origin: .zero, size: screen.frame.size)))
+    }
   }
+
   func beginDrag(_ edges: Set<CGRectEdge>, at point: CGPoint) {
     guard editable, !edges.isEmpty || !full else { return }
     var guides = [CGRect]()
@@ -268,6 +288,8 @@ final class RecordingSession: ObservableObject {
         screenRect($0.frame)
       }
     }
+    nextDragLayout = 0
+    dragInterval = 1 / Double(max(60, screen.maximumFramesPerSecond))
     gesture = RecordingDrag(frame: frame, start: point, edges: edges, guides: guides)
     handles?.setDragging(true)
   }
@@ -282,6 +304,11 @@ final class RecordingSession: ObservableObject {
 
   func endDrag() {
     gesture = nil
+    if let pending = dragLayout {
+      pending.invalidate()
+      dragLayout = nil
+      if phase == .ready { layout() }
+    }
     controlledWindow = nil
     border.snapped = []
     handles?.setDragging(false)
@@ -338,40 +365,103 @@ final class RecordingSession: ObservableObject {
     case .region:
       target = .region(rect)
     }
+    // Update the capture target on every event. Move the overlay windows only
+    // once per display interval, including a trailing update if the pointer stops.
+    if gesture != nil, case .region = target {
+      let now = ProcessInfo.processInfo.systemUptime
+      if now < nextDragLayout {
+        if dragLayout == nil {
+          let timer = Timer(timeInterval: nextDragLayout - now, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.dragLayout = nil
+            self.nextDragLayout = ProcessInfo.processInfo.systemUptime + self.dragInterval
+            self.layout()
+          }
+          dragLayout = timer
+          RunLoop.main.add(timer, forMode: .common)
+        }
+        return
+      }
+      dragLayout?.invalidate()
+      dragLayout = nil
+      nextDragLayout = now + dragInterval
+    }
     layout()
+  }
+
+  #if CHECKS
+    var snapshotFixture: CGImage?
+  #endif
+
+  @MainActor private func captureShot(
+    _ selection: CaptureTarget, windows: [NSPanel], layer: CGWindowID?
+  ) async throws -> (CGImage, String) {
+    #if CHECKS
+      if let snapshotFixture { return (snapshotFixture, "fixture.png") }
+    #endif
+    let source = try await RecordingSource.resolve(
+      selection, screen: screen, displayID: id, panels: windows, ink: layer,
+      naming: continuous ? controller.prefs.naming : nil)
+    let config = SCStreamConfiguration()
+    config.width = Int(source.size.width * CGFloat(source.filter.pointPixelScale))
+    config.height = Int(source.size.height * CGFloat(source.filter.pointPixelScale))
+    if let region = source.region {
+      config.sourceRect = region
+    } else {
+      config.ignoreShadowsSingleWindow = true
+    }
+    config.showsCursor = false
+    let image = try await SCScreenshotManager.captureImage(
+      contentFilter: source.filter, configuration: config)
+    let name = source.shotName?() ?? makeName()
+    return (image, name)
   }
 
   func snapshot() {
     guard phase == .ready || phase == .live else { return }
+    if phase == .ready, case .window(let window) = target {
+      track(window.id)
+      guard available else { notice("所选窗口已不可见，请重新选择。", .warning); return }
+    }
     let selection = target
-    let folder = options.folder
-    let create = options.directory == nil
+    if continuous {
+      guard !savingShot else { notice("上一张仍在保存，本次未截图"); return }
+      savingShot = true
+    }
+    let folder = continuous ? shotFolder : options.folder
+    let create = continuous ? controller.prefs.repeatFolder == nil : options.directory == nil
     let windows = [panel, outline, camera.controls].compactMap { $0 } + badges + (handles?.panels ?? [])
     let layer = ink.flatMap { CGWindowID(exactly: $0.windowNumber) }
     Task { @MainActor in
-      do {
-        let source = try await RecordingSource.resolve(
-          selection, screen: screen, displayID: id, panels: windows, ink: layer)
-        let config = SCStreamConfiguration()
-        config.width = Int(source.size.width * CGFloat(source.filter.pointPixelScale))
-        config.height = Int(source.size.height * CGFloat(source.filter.pointPixelScale))
-        if let region = source.region {
-          config.sourceRect = region
-        } else {
-          config.ignoreShadowsSingleWindow = true
+      defer {
+        if continuous {
+          savingShot = false
+          if closeAfterShot { cancel() }
         }
-        config.showsCursor = false
-        let image = try await SCScreenshotManager.captureImage(
-          contentFilter: source.filter, configuration: config)
-        let name = makeName()
+      }
+      do {
+        let (image, name) = try await captureShot(selection, windows: windows, layer: layer)
         let url = try await Task.detached {
           if create {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
           }
           return try writeUniquePNG(image, name: name, directory: folder)
         }.value
-        notice("快照已保存到 " + url.path, .success)
-      } catch { notice("快照失败：" + error.localizedDescription, .warning) }
+        if continuous {
+          lastShot = url
+          savedCount += 1
+          outline?.alphaValue = 0.25
+          NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.18
+            outline?.animator().alphaValue = 1
+          }, completionHandler: nil)
+        } else {
+          notice("快照已保存到 " + url.path, .success)
+        }
+      } catch {
+        closeAfterShot = false
+        notice((continuous ? "截图未保存：" : "快照失败：") + error.localizedDescription, .warning)
+      }
     }
   }
 
@@ -400,7 +490,7 @@ final class RecordingSession: ObservableObject {
   func toggleKeys() {
     guard canConfigure, canAnnotate else { return }
     if !shortcuts && !AXIsProcessTrusted() {
-      if pointoAlert("显示教学快捷键？", "需要辅助功能权限。只显示带 ⌘ 或 ⌃ 的组合键，不显示普通打字。授权后请再次点击。", ["前往设置", "取消"]) == 0
+      if pointoAlert("录制快捷键？", "需要辅助功能权限。只显示带 ⌘ 或 ⌃ 的组合键，不显示普通打字。授权后请点击工具栏的「录制快捷键」。", ["前往设置", "取消"]) == 0
       {
         openSettings("Privacy_Accessibility")
       }
@@ -458,10 +548,33 @@ final class RecordingSession: ObservableObject {
     outline?.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
     canvas.session = self
     ink = overlay(canvas)
+    configureTarget(target)
+    handles = RecordingHandles(session: self, overlay: overlay)
+    setupBadges()
+    monitorRecordingKeys()
+    installToolbar()
+    layout()
+    updateInput()
+    ink?.orderFrontRegardless()
+    outline?.orderFrontRegardless()
+    panel.makeKeyAndOrderFront(nil)
+    guard !continuous else { return }
+    if options.shortcutsEnabled { toggleKeys() }
+    if options.cameraEnabled { toggleCamera() }
+  }
+
+  private func configureTarget(_ selection: CaptureTarget) {
+    follow?.invalidate()
+    follow = nil
+    available = true
+    useNativeHandles = false
+    target = selection
     switch target {
     case .region(let rect):
       frame = screenRect(rect)
     case .window(let choice):
+      // Let the target app receive native resize hits when Pointo cannot drive it via AX.
+      useNativeHandles = NSApp.window(withWindowNumber: Int(choice.id)) == nil && !AXIsProcessTrusted()
       let rect = choice.frame.intersection(CGRect(origin: .zero, size: screen.frame.size))
       target = .window(SnapWindow(id: choice.id, frame: rect))
       frame = screenRect(rect)
@@ -471,12 +584,13 @@ final class RecordingSession: ObservableObject {
       follow = watcher
       RunLoop.main.add(watcher, forMode: .common)
     }
-    handles = RecordingHandles(session: self, overlay: overlay)
-    setupBadges()
-    monitorRecordingKeys()
-    installToolbar()
+  }
+
+  private func replaceSelection(_ selection: CaptureTarget) {
+    endDrag()
+    configureTarget(selection)
     layout()
-    updateInput()
+    camera.controls?.orderFrontRegardless()
     ink?.orderFrontRegardless()
     outline?.orderFrontRegardless()
     panel.makeKeyAndOrderFront(nil)
@@ -503,10 +617,13 @@ final class RecordingSession: ObservableObject {
 
   private func layoutHandles() {
     guard editable else { handles?.hide(); return }
-    handles?.layout(frame, screen: screen, movable: !full, avoiding: badges.map(\.frame))
+    handles?.layout(frame, screen: screen, movable: !full, avoiding: badges.map(\.frame),
+                    native: useNativeHandles)
   }
 
+  private var readyToolbarSize: CGSize?
   private func installToolbar() {
+    readyToolbarSize = nil
     let host = NSHostingView(rootView: RecordingControls(session: self))
     host.sizingOptions = [.intrinsicContentSize]
     panel.contentView = host
@@ -525,7 +642,14 @@ final class RecordingSession: ObservableObject {
       } ?? screen
     if available { positionBadges(display.visibleFrame) }
     layoutHandles()
-    let size = panel.contentView?.fittingSize ?? .zero
+    // Ready controls have fixed widths. Re-measure when replacing the hosting view.
+    let size: CGSize
+    if phase == .ready, let readyToolbarSize {
+      size = readyToolbarSize
+    } else {
+      size = panel.contentView?.fittingSize ?? .zero
+      if phase == .ready && size.width > 0 && size.height > 0 { readyToolbarSize = size }
+    }
     if phase == .countdown || phase == .authorizing {
       panel.place(at: CGRect(
         x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
@@ -565,12 +689,12 @@ final class RecordingSession: ObservableObject {
         ? AVCaptureDevice.default(for: .audio) != nil
         : options.devices.contains(where: { $0.uniqueID == options.device })
     else {
-      throw Failure("麦克风不可用，请检查录屏设置。")
+      throw Failure("麦克风不可用，请检查「设置 → 录屏 → 声音」中的设备。")
     }
   }
 
   func begin() {
-    guard phase == .ready, !camera.starting else { return }
+    guard !continuous, phase == .ready, !camera.starting else { return }
     removeSelectionControls()
     phase = options.microphone ? .authorizing : .countdown
     tool = nil
@@ -765,6 +889,7 @@ final class RecordingSession: ObservableObject {
 
   func cancel() {
     guard canCancel else { return }
+    if savingShot { closeAfterShot = true; return }
     if canStop {
       guard pointoAlert("取消录制？", "停止录制并将本次视频移到废纸篓。", ["取消录制", phase == .paused ? "保持暂停" : "继续录制"]) == 0,
         canStop
@@ -801,6 +926,10 @@ final class RecordingSession: ObservableObject {
     controller.status?.button?.toolTip = "Pointo · 拖入一张图片开始标注"
     controller.status?.isVisible = !controller.prefs.hidden
     if controller.video === self { controller.video = nil }
+    if continuous, let lastShot {
+      Notice.shared.present("已保存 \(savedCount) 张截图", kind: .success, editor: nil,
+                            anchor: nil, reveal: lastShot)
+    }
     if let error {
       if !ScreenAccess.shared.handleDenial(error) {
         var detail = error.localizedDescription
@@ -834,5 +963,49 @@ final class RecordingSession: ObservableObject {
       let item = Flow(id: options.automaticID, name: options.automaticName)
       Task { @MainActor in VideoFlow.run(item, file: file, automatic: true) }
     }
+  }
+}
+
+extension RecordingSession {
+  static var defaultShotFolder: URL {
+    FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Pointo", isDirectory: true)
+  }
+
+  var shotFolder: URL { controller.prefs.repeatFolder ?? Self.defaultShotFolder }
+
+  func chooseShotFolder() {
+    guard continuous, !savingShot else { return }
+    let picker = NSOpenPanel()
+    picker.canChooseDirectories = true
+    picker.canChooseFiles = false
+    picker.canCreateDirectories = true
+    picker.directoryURL = shotFolder
+    picker.prompt = "选择"
+    if picker.runModal() == .OK, let url = picker.url {
+      controller.prefs.repeatFolder = url
+    }
+    panel.makeKeyAndOrderFront(nil)
+  }
+
+  func reselect() {
+    guard phase == .ready, !savingShot, controller.selector == nil else { return }
+    follow?.invalidate()
+    endDrag()
+    handles?.hide()
+    badges.forEach { $0.orderOut(nil) }
+    outline?.orderOut(nil)
+    ink?.orderOut(nil)
+    panel.orderOut(nil)
+    camera.controls?.orderOut(nil)
+    let picker = controller.selectionPicker(screen: screen, id: id, continuous: continuous)
+    let resume: (CaptureTarget) -> Void = { [weak self] selection in
+      controller.selector = nil
+      self?.replaceSelection(selection)
+    }
+    picker.onCancel = { [target] in resume(target) }
+    picker.onFinish = resume
+    controller.selector = picker
+    picker.begin()
   }
 }

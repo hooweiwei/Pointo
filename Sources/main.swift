@@ -218,9 +218,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       WindowBridge.shared.post(.requestQuit)
       return .terminateCancel
     }
-    if video != nil {
+    if let video {
       cancelRemoteQuit()
-      notice("请先停止录屏并等待保存完成")
+      notice(video.continuous ? "请先结束区域连续截图" : "请先停止录屏并等待保存完成")
       return .terminateCancel
     }
     let updates = UpdateChecker.shared
@@ -258,7 +258,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       let title =
         tag == 4
         ? (WindowBridge.shared.state?.visible == true || pins.contains { $0.panel.isVisible }
-          ? "隐藏所有贴图" : "显示所有贴图") : (tag == 12 && prefs.autoRepeat ? "重复截取并自动保存" : commandLabel(action.title))
+          ? "隐藏所有贴图" : "显示所有贴图") : commandLabel(action.title)
       let conflict = prefs.failures.contains(action.title)
       add(
         (label ?? title) + (conflict ? "（快捷键冲突）" : ""), symbol ?? action.icon, tag,
@@ -266,6 +266,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
     menu.autoenablesItems = false
     if let video {
+      if video.continuous {
+        add("区域连续截图 · 已存 \(video.savedCount) 张", "rectangle.stack", 66)
+        menu.items.last?.isEnabled = false
+        add("截取当前区域并保存", "camera", 12, prefs.continuousShortcut)
+        menu.items.last?.isEnabled = canInvoke(12)
+        add("重新框选", "viewfinder", 19)
+        menu.items.last?.isEnabled = canInvoke(19)
+        add("结束连续截图", "xmark.circle", 63)
+        menu.items.last?.isEnabled = canInvoke(63)
+        return
+      }
       add(video.statusText, video.phase == .paused ? "pause.circle" : "record.circle", 66)
       menu.items.last?.isEnabled = false
       if video.canStop {
@@ -287,8 +298,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     command(0)
     command(11)
     if scrolling == nil { command(16) }
+    command(72)
+    menu.items.last?.toolTip = "框选一次，工具栏聚焦时按空格，每次自动保存一张 PNG"
     command(12)
-    add("重新选择截图区域", "viewfinder", 19)
+    menu.items.last?.toolTip = prefs.autoRepeat ? "重新截取并自动保存" : "重新截取并进入标注"
     if delayTimer == nil {
       let parent = menu.addItem(withTitle: "延迟截图", action: nil, keyEquivalent: "")
       parent.setStatusSymbol("timer")
@@ -314,8 +327,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     recordingMenu.autoenablesItems = false
     menu.items.last?.submenu = recordingMenu
     let settings = RecordingOptions.load()
-    for (tag, title, enabled) in [(67, "录制麦克风", settings.microphone),
-      (68, "录制系统声音", settings.audio), (69, "录制鼠标点击", settings.clicks)] {
+    for (tag, title, key) in RecordingOptions.menuOptions {
+      let enabled = settings[keyPath: key]
       let item = recordingMenu.addItem(withTitle: title, action: nil, keyEquivalent: "")
       item.tag = tag
       item.state = enabled ? .on : .off
@@ -354,6 +367,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   func canInvoke(_ tag: Int) -> Bool {
     guard NSApp.modalWindow == nil, selector == nil, !capturing else { return false }
     if let video {
+      if video.continuous { return [12, 19, 63, 72].contains(tag) && !video.savingShot }
       return ((tag == 62 || tag == 70) && video.canStop) || (tag == 63 && video.canCancel)
         || (tag == 71 && video.canTogglePause)
     }
@@ -364,7 +378,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   @objc func toggleRecordingOption(_ sender: NSButton) {
     invoke(sender.tag)
     let settings = RecordingOptions.load()
-    let enabled = sender.tag == 67 ? settings.microphone : sender.tag == 68 ? settings.audio : settings.clicks
+    guard let option = RecordingOptions.menuOptions.first(where: { $0.tag == sender.tag }) else { return }
+    let enabled = settings[keyPath: option.key]
     sender.state = enabled ? .on : .off
     sender.superview?.enclosingMenuItem?.state = sender.state
   }
@@ -389,6 +404,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   func invoke(_ i: Int) {
     guard NSApp.modalWindow == nil, selector == nil, !capturing else { return }
     if let video {
+      if video.continuous {
+        switch i {
+        case 12, 72: video.snapshot()
+        case 19: video.reselect()
+        case 63: video.cancel()
+        default: break
+        }
+        return
+      }
       if i == 71 { video.togglePause() }
       else if i == 70 { video.toggleTools() }
       else if i == 62 { video.stop() }
@@ -420,17 +444,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     {
       return
     }
-    switch i {
-    case 23, 25, 30: capture(delay: i - 20)
-    case 43, 45, 50: capture(fullScreen: true, delay: i - 40)
-    case 67...69:
+    if let option = RecordingOptions.menuOptions.first(where: { $0.tag == i }) {
       var options = RecordingOptions.load()
-      if i == 67 { options.microphone.toggle() }
-      if i == 68 { options.audio.toggle() }
-      if i == 69 { options.clicks.toggle() }
+      options[keyPath: option.key].toggle()
       options.save()
       RecordingPreferences.shared.refresh()
       if WindowBridge.shared.remote { WindowBridge.shared.post(.videoOptionsChanged) }
+      return
+    }
+    switch i {
+    case 23, 25, 30: capture(delay: i - 20)
+    case 43, 45, 50: capture(fullScreen: true, delay: i - 40)
     case 60, 61: selectRecording(fullScreen: i == 61)
     case 62, 71: notice("当前没有正在录制的视频")
     case 0: capture()
@@ -439,7 +463,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     case 16: capture(long: true)
     case 11: capture(fullScreen: true)
     case 12: capture(repeating: true)
-    case 19: capture(repeating: true, chooseArea: true)
+    case 72: selectRecording(fullScreen: false, continuous: true)
     case 1, 2:
       let pb = NSPasteboard.general
       let image =
@@ -486,7 +510,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     case 7, 65:
       settings(i == 65 ? .recording : .screenshot)
       (prefsWindow?.contentView as? NSHostingView<SettingsView>)?.rootView.navigation.destination =
-        i == 65 ? "录制画面" : "截图快捷指令"
+        i == 65 ? "录屏快捷指令" : "截图快捷指令"
     case 8: settings(.general)
     case 9: settings(.about)
     default: break

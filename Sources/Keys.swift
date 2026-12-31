@@ -5,6 +5,7 @@ let globalActions = [
   (title: "截图并标注", icon: "rectangle.dashed", tag: 0),
   (title: "全屏截图并标注", icon: "display", tag: 11),
   (title: "滚动长截图", icon: "rectangle.portrait.and.arrow.forward", tag: 16),
+  (title: "区域连续截图", icon: "rectangle.stack", tag: 72),
   (title: "重复上次截图区域", icon: "repeat", tag: 12),
   (title: "标注剪贴板图片", icon: "doc.on.doc", tag: 1),
   (title: "固定剪贴板图片", icon: "pin", tag: 2),
@@ -24,7 +25,7 @@ func commandLabel(_ name: String) -> String {
   case "打开图片并标注": return "打开图片并标注…"
   case "固定": return "将图片置顶"
   case "全屏截图并标注": return "全屏截图"
-  case "重复上次截图区域": return "重复截取上次区域"
+  case "重复上次截图区域": return "再截上次区域"
   case "显示或隐藏全部贴图": return "显示或隐藏所有贴图"
   case "固定剪贴板图片": return "将剪贴板图片置顶"
   default: return name
@@ -97,8 +98,20 @@ final class Preferences: ObservableObject {
   @Published var autoRepeat = defaults.bool(forKey: "autoRepeat") {
     didSet { defaults.set(autoRepeat, forKey: "autoRepeat") }
   }
+  var continuousShortcut: String {
+    for key in ["区域连续截图", "重复上次截图区域"] where !failures.contains(key) {
+      if let chord = keys[key], !chord.isEmpty { return chord }
+    }
+    return ""
+  }
   @Published var repeatFolder = defaults.url(forKey: "repeatFolder") {
-    didSet { defaults.set(repeatFolder, forKey: "repeatFolder") }
+    didSet {
+      defaults.set(repeatFolder, forKey: "repeatFolder")
+      if WindowBridge.shared.remote && oldValue != repeatFolder {
+        defaults.synchronize()
+        WindowBridge.shared.post(.repeatFolderChanged)
+      }
+    }
   }
   @Published var snapWindows = !defaults.bool(forKey: "disableWindowSnap") {
     didSet { defaults.set(!snapWindows, forKey: "disableWindowSnap") }

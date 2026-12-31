@@ -5,10 +5,11 @@ struct RecordingSource {
   let filter: SCContentFilter
   let size: CGSize
   let region: CGRect?
+  var shotName: (() -> String)? = nil
 
   @MainActor static func resolve(
     _ target: CaptureTarget, screen: NSScreen, displayID: CGDirectDisplayID,
-    panels: [NSPanel], ink: CGWindowID?
+    panels: [NSPanel], ink: CGWindowID?, naming: Naming? = nil
   ) async throws -> Self {
     let rect: CGRect
     let windowID: CGWindowID?
@@ -25,8 +26,9 @@ struct RecordingSource {
     guard let display = content.displays.first(where: { $0.displayID == displayID }),
       display.frame.size == screen.frame.size,
       CGRect(origin: .zero, size: screen.frame.size).contains(rect)
-    else { throw Failure("屏幕尺寸已改变，请重新选择录屏区域。") }
-    return Self(filter: filter, size: rect.size, region: rect)
+    else { throw Failure("屏幕尺寸已改变，请重新选择区域。") }
+    let name = naming?.captureName(Date(), target: target, display: CGDisplayBounds(displayID), content: content)
+    return Self(filter: filter, size: rect.size, region: rect, shotName: name)
   }
 
   static func pixels(_ size: CGSize, scale: CGFloat, quality: Int) throws -> CGSize {

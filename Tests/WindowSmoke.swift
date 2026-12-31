@@ -26,25 +26,34 @@ func windowSmoke() {
   var cycles = 0
   var closed = 0.0
   var childPID: pid_t?
+  let shotFolder = FileManager.default.temporaryDirectory
+  var receivedCatalog = false
+  let subscription = VideoFlow.catalogUpdates.sink { list in
+    receivedCatalog = list.first?.id == "smoke"
+  }
   if !WindowBridge.child {
     defaults.set(true, forKey: "migrated")
     defaults.synchronize()
   }
   Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+    _ = subscription
     autoreleasepool {
       if elapsed() > 24 {
-        print("timeout", phase, uiPhase, WindowBridge.child, b.state as Any)
+        print("timeout", phase, uiPhase, WindowBridge.child, b.state as Any, receivedCatalog, c.prefs.repeatFolder as Any)
         exit(1)
       }
       if WindowBridge.child || single {
         if WindowBridge.child { precondition(c.status == nil) }
-        if uiPhase == 0, let win = c.prefsWindow {
+        if uiPhase == 0, c.prefsWindow != nil {
           c.prefs.allowRecovery = true
           c.prefs.snapWindows = false
           c.prefs.theme.hex = "#479B78"
           c.prefs.closeAfterDrag = false
           c.prefs.closeAfterSave = false
-          win.close()
+          uiPhase = 8
+        } else if uiPhase == 8, c.prefs.repeatFolder == shotFolder {
+          VideoFlow.publishCatalog([Flow(id: "smoke", name: "Test")])
+          c.prefsWindow?.close()
           uiPhase = 1
         } else if uiPhase == 1, let e = c.editor {
           e.recapture(scroll: cycles.isMultiple(of: 2))
@@ -86,7 +95,12 @@ func windowSmoke() {
         phase = 1
       case 1 where c.prefs.allowRecovery && !c.prefs.snapWindows
         && c.prefs.theme.hex == "#479B78" && !c.prefs.closeAfterSave && !c.prefs.closeAfterDrag:
-        if cycles == 0 { childPID = b.pid }
+        if cycles == 0 {
+          if c.prefs.repeatFolder != shotFolder { c.prefs.repeatFolder = shotFolder }
+          guard receivedCatalog else { return }
+          print("PASS shot folder and video catalog sync")
+          childPID = b.pid
+        }
         if !single { precondition(childPID != nil && b.pid == childPID) }
         let ctx = CGContext(
           data: nil, width: 3840, height: 2160, bitsPerComponent: 8, bytesPerRow: 0,
