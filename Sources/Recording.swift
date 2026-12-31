@@ -142,7 +142,11 @@ final class RecordingSession: ObservableObject {
   private var canAnnotate: Bool { ink != nil }
   var showingTools: Bool { panel.isVisible }
   var requiresStatus: Bool { canStop || [.pausing, .resuming, .saving].contains(phase) }
-  var movable: Bool { canAnnotate && frame.size != screen.frame.size && phase == .ready }
+  private var handles: RecordingHandles?
+  private var gesture: RecordingDrag?
+  private var controlledWindow: RecordingWindow.Control?
+  private var available = true
+  private var editable: Bool { phase == .ready && canAnnotate && tool == nil && available }
 
   private let dimensions = NSTextField(labelWithString: "")
   private let switcher = NSButton()
@@ -154,7 +158,10 @@ final class RecordingSession: ObservableObject {
   @Published private(set) var shortcuts = false
   @Published private(set) var updating = false
   @Published private(set) var ratioName = ""
-  private var full: Bool { canAnnotate && frame.size == screen.frame.size }
+  private var full: Bool {
+    if case .region = target { return frame == screen.frame }
+    return false
+  }
   private func setupBadges() {
     switcher.target = self
     switcher.action = #selector(switchMode)
@@ -206,7 +213,10 @@ final class RecordingSession: ObservableObject {
       return event
     }
   }
-  private func removeBadges() {
+  private func removeSelectionControls() {
+    endDrag()
+    handles?.hide()
+    handles = nil
     badges.forEach { $0.orderOut(nil) }
     badges.removeAll()
   }
@@ -250,37 +260,80 @@ final class RecordingSession: ObservableObject {
     controller.selectRecording(
       fullScreen: !wasFull, display: screen, previous: saved, shortcuts: keys)
   }
-  func resize(_ edges: Set<CGRectEdge>, to p: CGPoint) {
-    guard canAnnotate, phase == .ready, tool == nil else { return }
-    var x = frame.minX
-    var y = frame.minY
-    var r = frame.maxX
-    var t = frame.maxY
-    let bounds = screen.frame
-    if edges.contains(.minXEdge) { x = max(bounds.minX, min(r - 32, p.x)) }
-    if edges.contains(.maxXEdge) { r = min(bounds.maxX, max(x + 32, p.x)) }
-    if edges.contains(.minYEdge) { y = max(bounds.minY, min(t - 32, p.y)) }
-    if edges.contains(.maxYEdge) { t = min(bounds.maxY, max(y + 32, p.y)) }
-    frame = CGRect(x: x, y: y, width: r - x, height: t - y)
-    syncRegion()
+  func beginDrag(_ edges: Set<CGRectEdge>, at point: CGPoint) {
+    guard editable, !edges.isEmpty || !full else { return }
+    var guides = [CGRect]()
+    if case .region = target {
+      guides = [screen.frame] + SnapWindow.candidates(display: CGDisplayBounds(id)).map {
+        screenRect($0.frame)
+      }
+    }
+    gesture = RecordingDrag(frame: frame, start: point, edges: edges, guides: guides)
+    handles?.setDragging(true)
   }
+
+  func drag(to point: CGPoint, bypass: Bool) {
+    guard editable, var drag = gesture else { return }
+    let next = drag.update(point, in: screen.frame, bypass: bypass)
+    gesture = drag
+    border.snapped = Set(drag.snapped.keys)
+    apply(next, resizing: !drag.edges.isEmpty)
+  }
+
+  func endDrag() {
+    gesture = nil
+    controlledWindow = nil
+    border.snapped = []
+    handles?.setDragging(false)
+  }
+
+  private func apply(_ next: CGRect, resizing: Bool) {
+    guard next != frame else { return }
+    switch target {
+    case .region:
+      syncRegion(next)
+    case .window(let choice):
+      do {
+        let control: RecordingWindow.Control
+        if let controlledWindow {
+          control = controlledWindow
+        } else {
+          guard let window = RecordingWindow.lookup(choice.id) else {
+            throw Failure("找不到所选窗口。")
+          }
+          control = try window.resolve()
+          if gesture != nil { controlledWindow = control }
+        }
+        try control.apply(next, resizing: resizing)
+      } catch {
+        endDrag()
+        notice(error.localizedDescription, .warning)
+      }
+      // The application may enforce a minimum size or constrain its position.
+      track(choice.id)
+    }
+  }
+
   func proportion(_ ratio: (Int, Int)) {
-    guard phase == .ready, canAnnotate else { return }
+    guard editable else { return }
     let next = RecordingLayout.fit(frame, in: screen.frame, ratio: ratio)
     guard min(next.width, next.height) >= 16 else {
       notice("请将选区向左移动或放大", .warning)
       return
     }
-    frame = next
-    syncRegion()
-    updateInput()
+    apply(next, resizing: true)
   }
-  private func syncRegion(manual: Bool = true) {
+  private func screenRect(_ rect: CGRect) -> CGRect {
+    CGRect(x: screen.frame.minX + rect.minX, y: screen.frame.maxY - rect.maxY,
+           width: rect.width, height: rect.height)
+  }
+
+  private func syncRegion(_ next: CGRect) {
+    frame = next
     let rect = CGRect(x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY,
                       width: frame.width, height: frame.height)
     switch target {
     case .window(let window):
-      if manual { follow?.invalidate() }
       target = .window(SnapWindow(id: window.id, frame: rect))
     case .region:
       target = .region(rect)
@@ -293,7 +346,7 @@ final class RecordingSession: ObservableObject {
     let selection = target
     let folder = options.folder
     let create = options.directory == nil
-    let windows = [panel, outline, camera.controls].compactMap { $0 } + badges
+    let windows = [panel, outline, camera.controls].compactMap { $0 } + badges + (handles?.panels ?? [])
     let layer = ink.flatMap { CGWindowID(exactly: $0.windowNumber) }
     Task { @MainActor in
       do {
@@ -407,50 +460,50 @@ final class RecordingSession: ObservableObject {
     ink = overlay(canvas)
     switch target {
     case .region(let rect):
-      frame = CGRect(
-        x: screen.frame.minX + rect.minX, y: screen.frame.maxY - rect.maxY,
-        width: rect.width, height: rect.height)
+      frame = screenRect(rect)
     case .window(let choice):
       let rect = choice.frame.intersection(CGRect(origin: .zero, size: screen.frame.size))
       target = .window(SnapWindow(id: choice.id, frame: rect))
-      frame = CGRect(x: screen.frame.minX + rect.minX, y: screen.frame.maxY - rect.maxY,
-                     width: rect.width, height: rect.height)
-      let watcher = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+      frame = screenRect(rect)
+      let watcher = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
         self?.track(choice.id)
       }
       follow = watcher
       RunLoop.main.add(watcher, forMode: .common)
     }
+    handles = RecordingHandles(session: self, overlay: overlay)
     setupBadges()
     monitorRecordingKeys()
     installToolbar()
-    updateInput()
     layout()
+    updateInput()
     ink?.orderFrontRegardless()
     outline?.orderFrontRegardless()
     panel.makeKeyAndOrderFront(nil)
   }
 
   private func track(_ windowID: CGWindowID) {
-    guard
-      let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]],
-      let row = rows.first, row[kCGWindowIsOnscreen as String] as? Bool == true,
-      let bounds = row[kCGWindowBounds as String] as? NSDictionary,
-      let rect = CGRect(dictionaryRepresentation: bounds)
-    else {
-      outline?.orderOut(nil)
+    guard let window = RecordingWindow.lookup(windowID),
+      case let visible = RecordingWindow.flip(window.bounds).intersection(screen.frame),
+      !visible.isEmpty else {
+      if available {
+        available = false
+        endDrag()
+        outline?.orderOut(nil)
+        handles?.hide()
+        badges.forEach { $0.orderOut(nil) }
+      }
       return
     }
-    let next = CGRect(
-      x: rect.minX, y: (NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY) - rect.maxY,
-      width: rect.width, height: rect.height)
-    let visible = next.intersection(screen.frame)
-    guard !visible.isEmpty else { return }
-    if visible != frame {
-      frame = visible
-      syncRegion(manual: false)
-    }
-    if outline?.isVisible == false { outline?.orderFrontRegardless() }
+    let restored = !available
+    available = true
+    if visible != frame || restored { syncRegion(visible) }
+    if restored { outline?.orderFrontRegardless() }
+  }
+
+  private func layoutHandles() {
+    guard editable else { handles?.hide(); return }
+    handles?.layout(frame, screen: screen, movable: !full, avoiding: badges.map(\.frame))
   }
 
   private func installToolbar() {
@@ -470,7 +523,8 @@ final class RecordingSession: ObservableObject {
         let b = $1.frame.intersection(frame)
         return a.width * a.height < b.width * b.height
       } ?? screen
-    positionBadges(display.visibleFrame)
+    if available { positionBadges(display.visibleFrame) }
+    layoutHandles()
     let size = panel.contentView?.fittingSize ?? .zero
     if phase == .countdown || phase == .authorizing {
       panel.place(at: CGRect(
@@ -482,15 +536,10 @@ final class RecordingSession: ObservableObject {
     panel.place(at: toolbarPosition.frame(default: automatic))
   }
 
-  func move(dx: CGFloat, dy: CGFloat) {
-    guard movable, tool == nil else { return }
-    frame.origin.x = min(screen.frame.maxX - frame.width, max(screen.frame.minX, frame.minX + dx))
-    frame.origin.y = min(screen.frame.maxY - frame.height, max(screen.frame.minY, frame.minY + dy))
-    syncRegion()
-  }
-
   private func updateInput() {
-    ink?.ignoresMouseEvents = phase != .ready && tool == nil
+    ink?.ignoresMouseEvents = tool == nil
+    if !editable { endDrag() }
+    if !frame.isEmpty { layoutHandles() }
     canvas.endText()
     canvas.reset()
     ink?.invalidateCursorRects(for: canvas)
@@ -522,7 +571,7 @@ final class RecordingSession: ObservableObject {
 
   func begin() {
     guard phase == .ready, !camera.starting else { return }
-    removeBadges()
+    removeSelectionControls()
     phase = options.microphone ? .authorizing : .countdown
     tool = nil
     seconds = options.delay
@@ -544,6 +593,10 @@ final class RecordingSession: ObservableObject {
         }
         // SCRecordingOutput ends when its stream configuration changes.
         follow?.invalidate()
+        if case .window(let choice) = target {
+          track(choice.id)
+          guard available else { throw Failure("所选窗口已不可见，请重新选择。") }
+        }
         let source = try await RecordingSource.resolve(
           target, screen: screen, displayID: id, panels: [panel, outline, camera.controls].compactMap { $0 },
           ink: ink.flatMap { CGWindowID(exactly: $0.windowNumber) })
@@ -558,7 +611,8 @@ final class RecordingSession: ObservableObject {
 
   @MainActor func start(_ source: RecordingSource, file url: URL) async throws {
     guard phase == .countdown || phase == .ready else { return }
-    removeBadges()
+    removeSelectionControls()
+    follow?.invalidate()
     phase = .starting
     tool = nil
     panel.orderOut(nil)
@@ -595,7 +649,7 @@ final class RecordingSession: ObservableObject {
     func previewLiveToolbar(seconds: Int) {
       phase = .live
       self.seconds = seconds
-      removeBadges()
+      removeSelectionControls()
       installToolbar()
       layout()
     }
@@ -732,7 +786,7 @@ final class RecordingSession: ObservableObject {
       NSEvent.removeMonitor(keyMonitor)
       self.keyMonitor = nil
     }
-    removeBadges()
+    removeSelectionControls()
     updateKeys()
     follow?.invalidate()
     ink?.orderOut(nil)

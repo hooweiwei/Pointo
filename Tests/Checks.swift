@@ -1719,6 +1719,41 @@ func runChecks() {
     let original = try Data(contentsOf: movie)
     check(original == payload && staged != nil && !FileManager.default.fileExists(atPath: staged!.path),
       "shortcut failure cleans copy and preserves original video")
+    let desktop = CGRect(x: -900, y: 0, width: 900, height: 700)
+    let area = CGRect(x: -700, y: 150, width: 300, height: 200)
+    let guide = CGRect(x: -350, y: 100, width: 200, height: 300)
+    var move = RecordingDrag(frame: area, start: .zero, edges: [], guides: [desktop, guide])
+    func shift(_ x: CGFloat, bypass: Bool = false) -> CGRect {
+      move.update(CGPoint(x: x, y: 0), in: desktop, bypass: bypass)
+    }
+    check(shift(41).maxX == -359 && shift(42).maxX == -350 && shift(42).size == area.size,
+      "snap at eight points preserves size")
+    check(shift(39).maxX == -350 && shift(38).maxX == -362,
+      "release at twelve points without accumulating drift")
+    check(shift(45).maxX == -350 && shift(45, bypass: true).maxX == -355 && move.snapped.isEmpty,
+      "Control bypass clears snap")
+    check(shift(-193).minX == desktop.minX, "snap on secondary screen")
+    var corner = RecordingDrag(frame: area, start: .zero, edges: [.maxXEdge,.maxYEdge], guides: [guide])
+    let snapped = corner.update(CGPoint(x: 46,y: 52), in: desktop, bypass: false)
+    check(snapped.origin == area.origin && snapped.maxX == -350 && snapped.maxY == 400,
+      "corner snaps independently on both axes")
+    let display = activeScreen()
+    let fullscreen = RecordingSession(target: .region(CGRect(origin: .zero, size: display.frame.size)),
+      screen: display, id: CGMainDisplayID())
+    fullscreen.present()
+    check(!NSApp.windows.contains { ($0.contentView as? RecordingHandle)?.grip == true && $0.isVisible },
+      "full screen has no grip")
+    fullscreen.beginDrag([], at: .zero)
+    fullscreen.drag(to: CGPoint(x: 50,y: 50), bypass: true)
+    check(fullscreen.mode == "全屏录屏", "full screen cannot move")
+    fullscreen.beginDrag([.minXEdge], at: .zero)
+    fullscreen.drag(to: CGPoint(x: 100,y: 0), bypass: true)
+    fullscreen.drag(to: CGPoint(x: 130,y: 0), bypass: true)
+    fullscreen.endDrag()
+    check(fullscreen.mode.hasPrefix("区域录屏") && NSApp.windows.contains {
+      ($0.contentView as? RecordingHandle)?.grip == true && $0.isVisible
+    }, "full screen becomes a movable region in one drag")
+    fullscreen.cancel()
     let video = RecordingSession(target: .region(CGRect(x: 0, y: 0, width: 480, height: 320)),
       screen: activeScreen(), id: CGMainDisplayID())
     checkRecordingPaint(video)
@@ -1741,12 +1776,16 @@ func runChecks() {
         && !RecordingSession.acceptsSnapshotKey(space,phase:.resuming,typing:false)
         && !RecordingSession.acceptsSnapshotKey(space,phase:.countdown,typing:false), "snapshot space key scope")
       let before = panel.frame
-      video.move(dx: 110, dy: -100)
+      video.beginDrag([], at: .zero)
+      video.drag(to: CGPoint(x: 110, y: -100), bypass: true)
+      video.endDrag()
       check(panel.frame.minX > before.minX && panel.frame.minY < before.minY,
         "toolbar follows the selection in two dimensions")
       video.tool = .arrow
       let fixed = panel.frame
-      video.move(dx: 100, dy: 0)
+      video.beginDrag([], at: .zero)
+      video.drag(to: CGPoint(x: 100, y: 0), bypass: true)
+      video.endDrag()
       check(panel.frame == fixed, "drawing cannot move the recording")
       video.tool = nil
       let border = NSApp.windows.first { $0.isVisible && $0.contentView is RecordingBorder }
@@ -1755,7 +1794,15 @@ func runChecks() {
       if let border { capture(border.contentView!, "record-border") }
       if let region = NSApp.windows.first(where: { $0.isVisible && $0.contentView is RecordingCanvas }) {
         let original = region.frame
-        video.resize([.minXEdge,.minYEdge],to:CGPoint(x: original.minX+42,y:original.minY+20))
+        check(region.ignoresMouseEvents, "ready canvas passes through to underlying apps")
+        let handles = NSApp.windows.filter { $0.isVisible && $0.contentView is RecordingHandle }
+        check(handles.count == 9 && !handles.contains { $0.frame.contains(CGPoint(x: original.midX, y: original.midY)) },
+          "only eight resize zones and a grip intercept input")
+        check(NSApp.windows.contains { $0.isVisible && $0.contentView is RecordingMask && $0.ignoresMouseEvents },
+          "outside mask passes clicks through")
+        video.beginDrag([.minXEdge,.minYEdge], at: original.origin)
+        video.drag(to: CGPoint(x: original.minX+42,y:original.minY+20), bypass: true)
+        video.endDrag()
         check(region.frame.width == 438 && region.frame.height == 300, "resize from bottom left")
         let anchor = region.frame
         for (w,h) in RecordingLayout.ratios {
@@ -1766,6 +1813,8 @@ func runChecks() {
       }
     }
     video.begin()
+    check(!NSApp.windows.contains { $0.isVisible && ($0.contentView is RecordingHandle || $0.contentView is RecordingMask) },
+      "countdown removes all selection controls")
     check(video.phase == .countdown, "countdown before recording")
     pump()
     if let controls = NSApp.windows.first(where: { $0.isVisible && $0.contentView is NSHostingView<RecordingControls> }),

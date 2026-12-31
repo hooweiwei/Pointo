@@ -72,7 +72,7 @@ struct RecordingControls: View {
           .frame(width: 16, height: 32)
         Group {
           if session.phase == .ready {
-            icon("移动选区，拖动边缘调整大小", Image(nsImage: MainGlyph.select.image), active: true) {
+            icon("拖动边缘调整大小 · 拖动顶部手柄或按住 ⌥ 拖动移动选区", Image(nsImage: MainGlyph.select.image), active: true) {
               session.tool = nil
             }
             toolbarDivider

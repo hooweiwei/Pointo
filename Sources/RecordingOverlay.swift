@@ -1,11 +1,24 @@
 import AppKit
 
 final class RecordingBorder: NSView {
+  var snapped = Set<CGRectEdge>() { didSet { if snapped != oldValue { needsDisplay = true } } }
   var paused = false { didSet { needsDisplay = true } }
   var live = false { didSet { needsDisplay = true } }
 
   override func draw(_ dirtyRect: NSRect) {
-    Self.stroke(bounds.insetBy(dx: 7, dy: 7), live: live, paused: paused)
+    let rect = bounds.insetBy(dx: 7, dy: 7)
+    Self.stroke(rect, live: live, paused: paused)
+    NSColor.systemCyan.setFill()
+    for edge in snapped {
+      switch edge {
+      case .minXEdge, .maxXEdge:
+        let x = edge == .minXEdge ? rect.minX : rect.maxX
+        CGRect(x: x-1.5, y: rect.minY, width: 3, height: rect.height).fill()
+      default:
+        let y = edge == .minYEdge ? rect.minY : rect.maxY
+        CGRect(x: rect.minX, y: y-1.5, width: rect.width, height: 3).fill()
+      }
+    }
   }
 
   static func stroke(_ rect: CGRect, live: Bool, paused: Bool = false) {
@@ -64,7 +77,6 @@ struct RecordingMark {
 // Separate from the border so only intentional marks can enter the video.
 final class RecordingCanvas: NSView, NSTextFieldDelegate {
   private var field: NSTextField?
-  private var edges = Set<CGRectEdge>()
   var cameraRect = CGRect.null {
     didSet {
       guard label != nil, oldValue != cameraRect else { return }
@@ -94,21 +106,7 @@ final class RecordingCanvas: NSView, NSTextFieldDelegate {
     }
   }
   override func resetCursorRects() {
-    guard session?.movable == true else {
-      if session?.tool != nil { addCursorRect(bounds, cursor: .crosshair) }
-      return
-    }
-    addCursorRect(bounds.insetBy(dx: 7, dy: 7), cursor: .openHand)
-    for x in [CGFloat(0), bounds.maxX - 7] {
-      addCursorRect(
-        CGRect(x: x, y: 7, width: 7, height: bounds.height - 14), cursor: .resizeLeftRight)
-      for y in [CGFloat(0), bounds.maxY - 7] {
-        addCursorRect(CGRect(x: x, y: y, width: 7, height: 7), cursor: .crosshair)
-      }
-    }
-    for y in [CGFloat(0), bounds.maxY - 7] {
-      addCursorRect(CGRect(x: 7, y: y, width: bounds.width - 14, height: 7), cursor: .resizeUpDown)
-    }
+    if session?.tool != nil { addCursorRect(bounds, cursor: .crosshair) }
   }
 
   func controlTextDidEndEditing(_ note: Notification) {
@@ -143,7 +141,6 @@ final class RecordingCanvas: NSView, NSTextFieldDelegate {
     window?.makeFirstResponder(input)
   }
   weak var session: RecordingSession?
-  private var start: CGPoint?
   private var draft: Mark?
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -175,32 +172,10 @@ final class RecordingCanvas: NSView, NSTextFieldDelegate {
         return
       }
       draft = Mark(tool: tool, style: Style(color: "#FF453A", width: 3), a: p, b: p, points: [p])
-    } else {
-      let p = convert(event.locationInWindow, from: nil)
-      edges = []
-      if p.x <= 7 {
-        edges.insert(.minXEdge)
-      } else if p.x >= bounds.width - 7 {
-        edges.insert(.maxXEdge)
-      }
-      if p.y <= 7 {
-        edges.insert(.maxYEdge)
-      } else if p.y >= bounds.height - 7 {
-        edges.insert(.minYEdge)
-      }
-      start = NSEvent.mouseLocation
     }
   }
   override func mouseDragged(with event: NSEvent) {
-    if let start {
-      let now = NSEvent.mouseLocation
-      if edges.isEmpty {
-        session?.move(dx: now.x - start.x, dy: now.y - start.y)
-      } else {
-        session?.resize(edges, to: now)
-      }
-      self.start = now
-    } else if draft != nil {
+    if draft != nil {
       let p = convert(event.locationInWindow, from: nil)
       if let last = draft?.b, draft?.tool == .pen {
         // Only the last joint and the new segment change while extending a stroke.
@@ -219,11 +194,9 @@ final class RecordingCanvas: NSView, NSTextFieldDelegate {
   }
   override func mouseUp(with event: NSEvent) {
     if let draft, draft.tool == session?.tool { session?.addMark(draft) }
-    start = nil
     draft = nil
   }
   func reset() {
-    start = nil
     draft = nil
     needsDisplay = true
   }

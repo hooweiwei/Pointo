@@ -75,6 +75,21 @@ func runChecks() {
           $0.windowID == CGWindowID(ink.windowNumber)
         })
       else { throw Failure("Missing annotation window in ScreenCaptureKit") }
+      let initial = window.frame
+      session.beginDrag([], at: .zero)
+      session.drag(to: CGPoint(x: 25, y: 14), bypass: false)
+      session.endDrag()
+      guard window.frame == initial.offsetBy(dx: 25, dy: 14), ink.frame == window.frame
+      else { throw Failure("Selection failed to move its window") }
+      window.setFrame(initial, display: true)
+      try await Task.sleep(for: .milliseconds(150))
+      guard ink.frame == initial else { throw Failure("Manual move detached window tracking") }
+      session.beginDrag([.maxXEdge], at: .zero)
+      session.drag(to: CGPoint(x: -40, y: 0), bypass: false)
+      session.endDrag()
+      guard window.frame.width == initial.width - 40, window.frame == ink.frame
+      else { throw Failure("Selection failed to resize its window") }
+      print("PASS bound window move, native follow and resize")
       session.proportion((1, 1))
       guard case .window(let crop) = session.target, crop.frame.width == crop.frame.height,
         crop.id == own.windowID, let canvas = ink.contentView as? RecordingCanvas
