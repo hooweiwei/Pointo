@@ -171,6 +171,16 @@ func runChecks() {
     edit.choose(.rect)
     check(edit.isDocument && edit.zoom == 1 && edit.pan == .zero && !edit.switches.isVisible
       && abs(canvas.bounds.height - edit.scale * 5261) < 1, "tall image opens in full overview")
+    func checkDocumentBars(_ label: String) {
+      let visible = edit.screenRect
+      let image = edit.window.convertToScreen(canvas.frame)
+      let badge = edit.dimensions.frame
+      let toolbar = edit.paletteWindow.frame
+      check(visible.contains(badge) && badge.minY > image.maxY
+        && visible.contains(toolbar) && toolbar.maxY < image.minY
+        && toolbar.minY >= visible.minY + 10, label)
+    }
+    checkDocumentBars("overview reserves badge and Dock clearance")
     let focus = CGPoint(x: 640, y: 3650)
     mouse(.leftMouseDown, focus)
     mouse(.leftMouseDragged, focus.offset(350, 500))
@@ -186,6 +196,7 @@ func runChecks() {
     check(edit.switches.isVisible && !edit.switches.frame.intersects(edit.dimensions.frame)
       && !edit.switches.frame.intersects(edit.window.convertToScreen(canvas.frame)),
       "zoom controls outside image and clear of dimensions")
+    checkDocumentBars("zoomed editor reserves badge and Dock clearance")
     let width = canvas.bounds.width
     let readingPan = edit.pan
     edit.choose(.pen)
@@ -193,11 +204,37 @@ func runChecks() {
     edit.showOverview()
     edit.finishZoom()
     check(edit.zoom == 1 && !edit.switches.isVisible, "overview hides document controls")
+    let screen = edit.screenRect
+    edit.window.setFrameOrigin(CGPoint(x: screen.minX + 22, y: edit.window.frame.minY))
+    let home = edit.window.frame
+    for _ in 0..<4 {
+      click(focus)
+      edit.finishZoom()
+      check(abs(canvas.bounds.width - min(1362, screen.width * 0.85)) < 1,
+        "reading width fits within 85 percent of screen")
+      check(abs(edit.window.frame.midX - screen.midX) < 1, "zoom centers window independently of overview")
+      edit.setZoom(2 / edit.fitScale)
+      check(abs(edit.window.frame.midX - screen.midX) < 1 && canvas.bounds.width <= screen.width * 0.85 + 1,
+        "additional zoom keeps viewport centered and capped")
+      edit.moveView(CGPoint(x: -150, y: -100))
+      check(edit.pan.x == -150 && edit.pan.y == -100, "zoomed document pans both axes")
+      click(focus, count: 2)
+      edit.finishZoom()
+      check(edit.window.frame == home && edit.sheet.marks.isEmpty, "double click restores exact overview position")
+    }
     edit.choose(.number)
     click(focus)
     edit.finishZoom()
+    check(edit.zoom > 1 && edit.sheet.marks.isEmpty, "first number click only zooms")
+    click(focus)
+    click(focus, count: 2)
+    edit.finishZoom()
+    check(edit.zoom == 1 && edit.sheet.marks.isEmpty && edit.sheet.next == 1, "double click leaves no number")
+    click(focus)
+    edit.finishZoom()
+    click(focus)
     check(edit.zoom > 1 && edit.sheet.marks.count == 1 &&
-      edit.sheet.marks[0].a.distance(focus) < 0.1, "one click adds exactly one number at source point")
+      edit.sheet.marks[0].a.distance(focus) < 0.1, "second click adds exactly one number at source point")
     edit.setZoom(1)
     edit.choose(.select)
     click(focus)
@@ -209,11 +246,10 @@ func runChecks() {
     edit.action("撤销")
     edit.choose(.text)
     click(focus)
-    let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-      windowNumber: edit.window.windowNumber, context: nil, characters: "a",
-      charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
-    if let field = edit.typing { field.keyDown(with: key) } else { _ = edit.handle(key) }
-    check(edit.typing?.string == "a" && edit.zoom > 1, "text zoom retains immediate first keystroke")
+    edit.finishZoom()
+    check(edit.typing == nil && edit.zoom > 1, "first text click only zooms")
+    click(focus)
+    check(edit.typing != nil, "second text click starts editing")
     edit.finishText(false)
     edit.choose(.rect)
     edit.moveView(CGPoint(x: 0, y: -99999))
@@ -1472,6 +1508,7 @@ func runChecks() {
   do {
     let baseSheet = neat.sheet
     let oldFrame = neat.canvas.frame
+    let originalWindow = neat.window.frame
     for i in 0..<8 {
       let outside = neat.resizedCrop(neat.renderer.bounds, handle: i, dx: i < 5 ? -25 : 25,
         dy: [0,3,5].contains(i) ? -20 : 20)
@@ -1487,7 +1524,11 @@ func runChecks() {
     let corner = start.offset(-80 * neat.scale, -60 * neat.scale)
     neat.outline.mouseDown(with: cropMouse(.leftMouseDown, start))
     neat.outline.mouseDragged(with: cropMouse(.leftMouseDragged, corner))
-    check(neat.expanded && neat.imagePoint(neat.pan) == .zero, "live top left expansion")
+    let sourceOrigin = neat.imagePoint(neat.pan)
+    check(neat.expanded && sourceOrigin.distance(.zero) < 1e-9,
+      "live top left expansion, source origin \(sourceOrigin)")
+    check(abs(neat.window.frame.midX - originalWindow.midX) < 1 &&
+      abs(neat.window.frame.maxY - originalWindow.maxY) < 1, "extension keeps top midpoint fixed")
     neat.outline.finishCrop(cancel: true)
     check(neat.sheet == baseSheet && neat.canvas.frame == oldFrame, "cancel extension")
     neat.outline.mouseDown(with: cropMouse(.leftMouseDown, start))
@@ -1515,7 +1556,9 @@ func runChecks() {
     check(neat.sheet.marks.last!.a.x < 0 && neat.sheet.marks.last!.a.y < 0, "write in margin")
     neat.setZoom(2)
     neat.setZoom(1)
-    check(neat.imagePoint(.zero) == neat.cropRect.origin, "zoom resets to extended origin")
+    check(neat.imagePoint(.zero) == neat.cropRect.origin &&
+      neat.pan.distance(CGPoint(x: -neat.cropRect.minX * neat.scale, y: -neat.cropRect.minY * neat.scale)) < 0.001,
+      "zoom resets to extended origin")
     let roundTrip = try! JSONDecoder().decode(Sheet.self, from: JSONEncoder().encode(neat.sheet))
     check(roundTrip == neat.sheet, "extended draft round trip")
     neat.setCrop(neat.renderer.bounds)
@@ -1779,12 +1822,9 @@ func runChecks() {
       camera.change(1)
       camera.change(2)
       check(canvas.cameraRect.width == 240 && canvas.bounds.contains(canvas.cameraRect), "camera resize")
-      camera.suspend()
-      check(canvas.cameraRect.isNull && !controls.isVisible, "pause removes camera")
-      var resumed = false
-      camera.resume { resumed = true }
-      check(resumed && camera.enabled && canvas.cameraRect.minX == 16, "resume retains position")
-      check(camera.controls === controls, "camera reuses excluded controls after resume")
+      camera.close()
+      camera.preview(in: canvas, style: style)
+      check(camera.controls === controls && canvas.cameraRect.minX == 16, "manual camera restart retains panel and position")
       camera.close()
       check(canvas.cameraRect.isNull && camera.controls == nil && !camera.enabled, "camera detached")
       for size in CameraStyle.sizes {
@@ -1897,6 +1937,9 @@ func runChecks() {
     let visible = CGRect(origin: CGPoint(x: -size.width, y: 46), size: size)
     let layout = AnnotationLayout(
       screen: visible, compact: Bar.compact(width: size.width, pinned: 0))
+    let document = layout.documentArea(toolbarHeight: 175, tagHeight: 36)
+    check(document.minY >= visible.minY + 175 + 7 + 10 &&
+      document.maxY <= visible.maxY - 36 - 11, "measured toolbar and badge fit on offset screen")
     let local = CGRect(x: visible.midX - 60, y: visible.midY - 60, width: 120, height: 120)
     check(
       layout.preview(pixels: CGSize(width: 240, height: 240), anchor: local).frame
@@ -1950,9 +1993,9 @@ func runChecks() {
   check(view.hovered?.id == 7, "overlap selects front window")
   view.hover(CGPoint(x: 145, y: 20))
   check(view.hovered?.id == 8, "exposed window behind")
-  func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
+  func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
     NSEvent.mouseEvent(
-      with: type, location: view.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [],
+      with: type, location: view.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: flags,
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: overlay.window.windowNumber,
       context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
   }
@@ -1973,6 +2016,33 @@ func runChecks() {
   } else {
     check(false, "drag target")
   }
+  let modifierCases: [(NSEvent.ModifierFlags, CGRect)] = [
+    (.shift, CGRect(x: 100, y: 100, width: 70, height: 70)),
+    (.option, CGRect(x: 30, y: 60, width: 140, height: 80)),
+    ([.shift, .option], CGRect(x: 30, y: 30, width: 140, height: 140)),
+  ]
+  for (flags, expected) in modifierCases {
+    view.mouseDown(with: mouse(.leftMouseDown, 100, 100))
+    view.mouseDragged(with: mouse(.leftMouseDragged, 170, 140, flags))
+    check(view.selectionRect == expected, "modified selection preview")
+    view.mouseUp(with: mouse(.leftMouseUp, 170, 140, flags))
+    if case .region(let box) = target { check(box == expected, "modified selection result") }
+    else { check(false, "modified selection target") }
+  }
+  view.mouseDown(with: mouse(.leftMouseDown, 15, 30))
+  view.mouseDragged(with: mouse(.leftMouseDragged, 110, 70, [.shift, .option]))
+  check(view.selectionRect == CGRect(x: 0, y: 15, width: 30, height: 30), "centered square at edge")
+  let modifierRelease = NSEvent.keyEvent(
+    with: .flagsChanged, location: .zero, modifierFlags: [], timestamp: 0,
+    windowNumber: overlay.window.windowNumber, context: nil, characters: "",
+    charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)!
+  view.flagsChanged(with: modifierRelease)
+  check(view.selectionRect == CGRect(x: 15, y: 30, width: 95, height: 40),
+        "release modifiers without moving pointer")
+  view.mouseDown(with: mouse(.leftMouseDown, 160, 150))
+  view.mouseDragged(with: mouse(.leftMouseDragged, 140, 100, .shift))
+  check(view.selectionRect == CGRect(x: 110, y: 100, width: 50, height: 50),
+        "reverse square keeps drag origin")
   view.long = true
   view.candidates = [SnapWindow(id: 3, frame: CGRect(x: -25, y: 0, width: 200, height: 160))]
   view.mouseDown(with: mouse(.leftMouseDown, 20, 20))

@@ -277,7 +277,7 @@ final class ScrollSession: ObservableObject {
     let frame = screen.frame
     task = Task { @MainActor in
       do {
-        let (filter, content) = try await CaptureWindows.scrollingFilter(
+        let (filter, content) = try await CaptureWindows.captureFilter(
           displayID: id, panels: [border, controls, side])
         let cfg = SCStreamConfiguration()
         cfg.sourceRect = rect

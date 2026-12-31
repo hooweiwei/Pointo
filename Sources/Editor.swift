@@ -48,17 +48,21 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   let isDocument: Bool
   var zoomPercent: Int { Int(((isDocument ? scale : zoom) * 100).rounded()) }
   private var overviewFocus: CGPoint?
+  private var overviewFrame: CGRect?
+  private var viewportLimit: CGFloat {
+    screenRect.width * Self.documentFraction
+  }
+  private static let documentFraction: CGFloat = 0.85
   private var documentWidth: CGFloat {
     Self.readingWidth(canvasExtent.width, on: screenRect)
   }
   private static func readingWidth(_ width: CGFloat, on screen: CGRect) -> CGFloat {
-    min(width, screen.width * 0.85)
+    min(width, screen.width * documentFraction)
   }
 
   private struct ZoomTransition {
     let target: CGFloat
     let focus: CGPoint
-    let editText: Bool
     var timer: Timer?
   }
   private var transition: ZoomTransition?
@@ -73,18 +77,18 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     animateZoom(to: 1, focus: focus)
   }
 
-  func focusDocument(at point: CGPoint, editText: Bool = false) {
+  func focusDocument(at point: CGPoint) {
     guard isDocument, zoom == 1, before == nil, typing == nil, !outline.cropping,
       !isZooming else { return }
     overviewFocus = nil
-    animateZoom(to: documentWidth / canvasExtent.width / fitScale, focus: point, editText: editText)
+    animateZoom(to: documentWidth / canvasExtent.width / fitScale, focus: point)
   }
 
-  private func animateZoom(to target: CGFloat, focus: CGPoint, editText: Bool = false) {
+  private func animateZoom(to target: CGFloat, focus: CGPoint) {
     let initial = zoom
     let initialY = focus.y * scale + pan.y
     let started = ProcessInfo.processInfo.systemUptime
-    transition = ZoomTransition(target: target, focus: focus, editText: editText)
+    transition = ZoomTransition(target: target, focus: focus)
     guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window.isVisible else {
       finishZoom()
       return
@@ -113,7 +117,6 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     cancelZoom()
     applyZoom(transition.target, focus: transition.focus,
       anchor: CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
-    if transition.editText { down(transition.focus, double: false) }
     layout()
   }
 
@@ -121,15 +124,25 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     setZoom(documentWidth / canvasExtent.width / fitScale)
   }
 
-  // Keep the window as tall as the overview. Only its width grows with zoom.
+  // Zoom only changes the horizontal viewport. Layout owns the vertical limits.
   private func resizeDocument() {
-    let width = min(documentWidth, canvasExtent.width * scale)
-    let delta = width - canvas.frame.width
-    guard abs(delta) > 0.001 else { return }
-    var frame = window.frame
-    frame.size.width += delta
     let visible = screenRect
-    frame.origin.x = max(visible.minX, min(frame.minX - delta / 2, visible.maxX - frame.width))
+    let margin = ScreenshotOutline.margin
+    let width = min(viewportLimit, canvasExtent.width * scale)
+    // Derive every animation frame from the same anchor. Clamping and AppKit
+    // pixel rounding must never feed back into the next zoom step.
+    let original = overviewFrame ?? window.frame
+    var frame = window.frame
+    frame.size.width = width + 2 * margin
+    let ratio = documentWidth / canvasExtent.width / fitScale
+    let progress = min(1, max(0, (zoom - 1) / max(0.001, ratio - 1)))
+    let center = isZooming ? original.midX + (visible.midX - original.midX) * progress : visible.midX
+    frame.origin.x = center - frame.width / 2
+    if zoom == 1 {
+      frame.origin = CGPoint(x: original.midX - frame.width / 2, y: original.maxY - frame.height)
+      overviewFrame = nil
+    }
+    guard frame != window.frame || width != canvas.frame.width else { return }
     // AppKit can synchronously send windowDidMove before the canvas has its new size.
     positioning = true
     window.setFrame(frame, display: false)
@@ -143,7 +156,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   private(set) var pan: CGPoint = .zero
   var scale: CGFloat { fitScale * zoom }
   func imagePoint(_ p: CGPoint) -> CGPoint {
-    CGPoint(x: (p.x - pan.x) / scale, y: (p.y - pan.y) / scale)
+    // At full fit the view starts exactly at the extent origin, including
+    // negative margins. Avoid a scale round trip at the top and left edges.
+    if zoom == 1 { return displayedExtent.origin.offset(p.x / scale, p.y / scale) }
+    return CGPoint(x: (p.x - pan.x) / scale, y: (p.y - pan.y) / scale)
   }
   func moveView(_ point: CGPoint) {
     guard before == nil, !outline.cropping, typing == nil else { return }
@@ -154,7 +170,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     let b = canvas.bounds
     let image = cropRect.applying(CGAffineTransform(scaleX: scale, y: scale))
     let extent = canvasExtent.applying(CGAffineTransform(scaleX: scale, y: scale))
-    let next = CGPoint(
+    let next = zoom == 1 ? CGPoint(x: -extent.minX, y: -extent.minY) : CGPoint(
       x: min(-extent.minX, b.width - image.minX - 1, max(point.x, b.width - extent.maxX, 1 - image.maxX)),
       y: min(-extent.minY, b.height - image.minY - 1, max(point.y, b.height - extent.maxY, 1 - image.maxY)))
     guard scaleChanged || next != pan else { return }
@@ -181,6 +197,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
 
   private func applyZoom(_ value: CGFloat, focus: CGPoint, anchor p: CGPoint) {
     let oldWidth = canvas.bounds.width
+    if isDocument, zoom == 1, value > 1 { overviewFrame = window.frame }
     zoom = min(isDocument ? max(16, 4 / fitScale) : 16, max(1, value))
     if isDocument { resizeDocument() }
     let x = p.x + (canvas.bounds.width - oldWidth) / 2
@@ -305,6 +322,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
     window.isReleasedWhenClosed = false
     window.delegate = self
+    if isDocument {
+      NotificationCenter.default.addObserver(self, selector: #selector(windowDidChangeScreen(_:)),
+        name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
     window.level = .floating
     window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
     window.acceptsMouseMovedEvents = true
@@ -343,8 +364,8 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     paletteWindow.contentView = hosting
     choose(settings.initial)
   }
-  // Preserve the on-screen position of the original's upper left pixel where possible.
-  func fitCanvasExtent() {
+  // Anchor regular canvas extensions at the top midpoint of the original window.
+  func fitCanvasExtent(anchor: CGPoint? = nil) {
     let extent = canvasExtent
     guard extent != displayedExtent else { return }
     let old = window.frame
@@ -352,8 +373,20 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     let visible = screenRect
     let compact = Bar.compact(width: visible.width, pinned: Flows.shared.pinnedCount)
     let layout = AnnotationLayout(screen: visible, compact: compact)
-    let maxHeight = visible.height - layout.belowSpace - AnnotationLayout.tagSpace - 2 * margin - 2
-    let next = min(initialScale, (visible.width - 2 * margin) / extent.width, max(1, maxHeight) / extent.height)
+    let origin = anchor ?? CGPoint(x: old.midX, y: old.maxY)
+    let roomAbove = visible.maxY - origin.y
+    let reserveBelow = captureArea == nil && roomAbove >= layout.aboveSpace
+      ? AnnotationLayout.tagSpace : layout.belowSpace
+    let maxHeight = origin.y - visible.minY - reserveBelow - 2 * margin
+    let next: CGFloat
+    if isDocument {
+      let area = layout.documentArea(toolbarHeight: hosting?.fittingSize.height ?? 0,
+        tagHeight: dimensions.contentView?.fittingSize.height ?? 0)
+      next = min(documentWidth / extent.width, area.height / extent.height)
+    } else {
+      // Scale down as the lower edge reaches the toolbar instead of moving the top edge.
+      next = min(initialScale, (visible.width - 2 * margin) / extent.width, max(1, maxHeight) / extent.height)
+    }
     let reading = isDocument && zoom > 1
     let previousScale = scale
     let previousExtent = displayedExtent
@@ -361,7 +394,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     fitScale = next
     zoom = reading ? max(1, previousScale / next) : 1
     let size = CGSize(
-      width: reading ? min(documentWidth, extent.width * scale) : extent.width * next,
+      width: reading ? min(viewportLimit, extent.width * scale) : extent.width * next,
       height: extent.height * next)
     var offset = CGPoint(x: -extent.minX * scale, y: -extent.minY * scale)
     if reading {
@@ -377,11 +410,14 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       offset.y = adjusted(pan.y, extent.minY, extent.maxY, previousExtent.minY,
         previousExtent.maxY, size.height, canvas.bounds.height)
     }
-    let frame = CGRect(x: old.minX + pan.x - offset.x,
-      y: old.maxY - pan.y + offset.y - size.height - 2 * margin,
+    let center = reading ? visible.midX : origin.x
+    let frame = CGRect(x: center - size.width / 2 - margin,
+      y: origin.y - size.height - 2 * margin,
       width: size.width + 2 * margin, height: size.height + 2 * margin)
     pan = offset
-    window.setFrame(layout.position(frame).frame, display: false)
+    positioning = true
+    window.setFrame(layout.position(frame, preferBelow: isDocument).frame, display: false)
+    positioning = false
     canvas.frame = CGRect(origin: CGPoint(x: margin, y: margin), size: size)
     outline.frame = window.contentView!.bounds
     canvas.needsDisplay = true
@@ -438,6 +474,36 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     window.addChildWindow(dimensions, ordered: .above)
     refresh()
   }
+  // Refit after screen, Dock or toolbar changes, preserving the row being edited.
+  private func layoutDocument(in area: CGRect) {
+    let extent = canvasExtent
+    let nextFit = min(documentWidth / extent.width, area.height / extent.height)
+    let oldScale = scale
+    let oldCenter = imagePoint(CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
+    let reading = zoom > 1
+    let refit = nextFit != fitScale
+    if refit {
+      fitScale = nextFit
+      zoom = reading ? max(1, oldScale / nextFit) : 1
+    }
+    let size = CGSize(width: min(viewportLimit, extent.width * scale),
+      height: min(area.height, extent.height * fitScale))
+    let margin = ScreenshotOutline.margin
+    let old = window.frame
+    let x = reading && !isZooming ? area.midX : old.midX
+    let y = min(area.maxY - size.height, max(area.minY, old.midY - size.height / 2))
+    let image = CGRect(x: min(area.maxX - size.width, max(area.minX, x - size.width / 2)),
+      y: y, width: size.width, height: size.height)
+    let frame = image.insetBy(dx: -margin, dy: -margin)
+    if frame != old { window.setFrame(frame, display: false) }
+    guard refit || canvas.frame.size != size else { return }
+    canvas.frame = CGRect(origin: CGPoint(x: margin, y: margin), size: size)
+    outline.frame = window.contentView!.bounds
+    updatePan(CGPoint(x: size.width / 2 - oldCenter.x * scale,
+      y: size.height / 2 - oldCenter.y * scale), scaleChanged: true)
+    if typing != nil { layoutText() }
+  }
+
   private var positioning = false
   func layout() {
     guard !positioning, let host = hosting else { return }
@@ -446,22 +512,28 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     let visible = screenRect
     let compact = Bar.compact(
       width: visible.width, pinned: Flows.shared.pinnedCount)
-    let placement = AnnotationLayout(screen: visible, compact: compact)
-      .position(window.frame, preferBelow: captureArea != nil)
-    if placement.frame.origin != window.frame.origin {
-      window.setFrameOrigin(placement.frame.origin)
+    let layout = AnnotationLayout(screen: visible, compact: compact)
+    let size = host.fittingSize
+    let tagSize = dimensions.contentView?.fittingSize
+    let below: Bool
+    if isDocument {
+      layoutDocument(in: layout.documentArea(toolbarHeight: size.height, tagHeight: tagSize?.height ?? 0))
+      below = true
+    } else {
+      let placement = layout.position(window.frame, preferBelow: captureArea != nil)
+      if placement.frame.origin != window.frame.origin { window.setFrameOrigin(placement.frame.origin) }
+      below = placement.below
     }
     let frame = window.frame
     Notice.shared.follow(self)
     let image = window.convertToScreen(canvas.frame)
     let halo = image.insetBy(dx: -AnnotationGlow.reach, dy: -AnnotationGlow.reach)
     glow.place(at: halo)
-    let size = host.fittingSize
     func left(_ width: CGFloat) -> CGFloat {
       max(visible.minX, min(frame.midX - width / 2, visible.maxX - width))
     }
-    if let tag = dimensions.contentView?.fittingSize {
-      let y = placement.below ? frame.maxY + 5 : frame.minY - tag.height - 5
+    if let tag = tagSize {
+      let y = below ? frame.maxY + 5 : frame.minY - tag.height - 5
       let x = max(visible.minX, min(image.minX, visible.maxX - tag.width - (captureArea == nil ? 0 : 65)))
       let badge = CGRect(origin: CGPoint(x: x, y: y), size: tag)
       dimensions.place(at: badge)
@@ -472,7 +544,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       }
     }
     let y =
-      placement.below
+      below
       ? image.minY - AnnotationLayout.gap + AnnotationLayout.topPadding - size.height
       : image.maxY + AnnotationLayout.gap - (kind == .picker && sampled == nil ? 10 : 2)
     let automatic = CGRect(origin: CGPoint(x: left(size.width), y: y), size: size)
@@ -543,6 +615,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   @objc func customChanged(_ panel: NSColorPanel) { apply { $0.color = RGB(panel.color).hex } }
   func choose(_ next: Tool) {
+    canvas.clearClick()
     finishZoom()
     desktopPicker?.stop()
     finishText(true)
@@ -880,6 +953,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     mutate { sheet in for i in indices { sheet.marks.remove(at: i) } }
   }
   func action(_ n: String) {
+    canvas.clearClick()
     finishZoom()
     if n != Tool.picker.rawValue { desktopPicker?.stop() }
     outline.finishCrop(cancel: false)
@@ -916,14 +990,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
   }
   func handle(_ e: NSEvent) -> Bool {
-    if isZooming {
-      finishZoom()
-      if let typing {
-        // The key arrived while the canvas was still first responder.
-        typing.keyDown(with: e)
-        return true
-      }
-    }
+    finishZoom()
     if e.keyCode == 53, let desktopPicker {
       desktopPicker.cancel()
       return true
@@ -1102,6 +1169,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func windowDidResignKey(_ notification: Notification) { desktopPicker?.cancel() }
   func windowDidMove(_ notification: Notification) { layout() }
   func windowDidChangeScreen(_ notification: Notification) { layout() }
+  func windowDidResize(_ notification: Notification) {
+    if isDocument { layout() }
+  }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if confirm() { close() }
     return false
@@ -1137,6 +1207,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     hosting = nil
     window.orderOut(nil)
     window.delegate = nil
+    NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
     glow.contentView = nil
     dimensions.contentView = nil
     window.contentView = nil

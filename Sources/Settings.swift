@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreServices
 import ServiceManagement
 import SwiftUI
 
@@ -63,7 +65,7 @@ enum Page: String, CaseIterable {
   case about = "关于 Pointo"
   var subtitle: String {
     switch self {
-    case .general: return "外观、启动与菜单栏、权限和标注"
+    case .general: return "启动与菜单栏、权限、标注和外观"
     case .keys: return "全局操作、标注工具与操作速查"
     case .screenshot: return "图片保存、识别与翻译和快捷指令"
     case .recording: return "画面、声音、摄像头和快捷指令"
@@ -547,6 +549,11 @@ struct SettingsView: View {
   private let headerHeight = SettingsWindow.headerHeight
   @State private var overlapsHeader = false
   @ObservedObject private var access = ScreenAccess.shared
+  @State private var cameraAllowed = false
+  @State private var microphoneAllowed = false
+  @State private var accessibilityAllowed = false
+  @State private var automationAllowed: Bool?
+  @State private var requestingAutomation = false
   @State var login = SMAppService.mainApp.status
   @State var folder = defaults.url(forKey: "folder")
   @State var fixed = defaults.bool(forKey: "fixedFolder")
@@ -712,11 +719,57 @@ struct SettingsView: View {
       }
     }
   }
-  @ViewBuilder var general: some View {
-    card("外观") {
-      switchRow("使用系统强调色", "", $p.theme.followsSystem)
-      ThemeControls()
+  private func refreshPermissions() {
+    cameraAllowed = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    microphoneAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    accessibilityAllowed = AXIsProcessTrusted() && CGPreflightPostEventAccess()
+    if !requestingAutomation { checkAutomation(request: false) }
+  }
+
+  private func mediaPermission(_ type: AVMediaType, enabled: Bool) {
+    guard enabled, AVCaptureDevice.authorizationStatus(for: type) == .notDetermined else {
+      openSettings(type == .video ? "Privacy_Camera" : "Privacy_Microphone")
+      return
     }
+    Task { @MainActor in
+      _ = await AVCaptureDevice.requestAccess(for: type)
+      refreshPermissions()
+    }
+  }
+
+  private func checkAutomation(request: Bool) {
+    let id = "com.apple.shortcuts.events"
+    requestingAutomation = true
+    Task { @MainActor in
+      defer { requestingAutomation = false }
+      // Only launch Shortcuts Events in response to an explicit request.
+      if request, NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty,
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+      }
+      let status = await Task.detached {
+        let target = NSAppleEventDescriptor(bundleIdentifier: id)
+        return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, request)
+      }.value
+      switch status {
+      case noErr: automationAllowed = true
+      case OSStatus(errAEEventNotPermitted), OSStatus(errAEEventWouldRequireUserConsent): automationAllowed = false
+      default: automationAllowed = nil
+      }
+      if request && status != noErr { openSettings("Privacy_Automation") }
+    }
+  }
+
+  private func permission(_ title: String, _ note: String, allowed: Bool,
+                          change: @escaping (Bool) -> Void) -> some View {
+    setting(title, note, statusColor: allowed ? .green : .orange) {
+      Toggle(title, isOn: Binding(get: { allowed }, set: change))
+    }
+  }
+
+  @ViewBuilder var general: some View {
     card("启动与菜单栏") {
       switchRow(
         "登录时启动 Pointo", login == .requiresApproval ? "等待你在系统设置中允许启动。" : "登录 macOS 后在后台启动 Pointo。",
@@ -743,16 +796,25 @@ struct SettingsView: View {
             p.hidden = !visible
           }))
     }
-    card("截图与录屏权限") {
-      setting(
-        "屏幕录制权限", access.statusText, statusColor: access.allowed ? .green : .orange
-      ) {
-        HStack {
-          Button(access.resetting ? "授权中…" : "前往授权…") { access.authorize() }
-            .disabled(access.allowed)
-          Button(ScreenPermissionPrompt.openTitle) { access.openPermissions() }
-        }.disabled(access.resetting)
+    card("截图与录屏权限", detail: "关闭权限需前往系统设置") {
+      permission("屏幕录制权限", access.statusText, allowed: access.allowed) { enabled in
+        if enabled { access.authorize() } else { access.openPermissions() }
+      }.disabled(access.resetting)
+      permission("摄像头", "录屏时显示画中画。", allowed: cameraAllowed) {
+        mediaPermission(.video, enabled: $0)
       }
+      permission("麦克风", "录制讲解声音。", allowed: microphoneAllowed) {
+        mediaPermission(.audio, enabled: $0)
+      }
+      permission("辅助功能", "长截图自动滚动和录屏显示快捷键。", allowed: accessibilityAllowed) { _ in
+        if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
+        openSettings("Privacy_Accessibility")
+      }
+      permission("自动化", automationAllowed == nil
+        ? "读取快捷指令原始图标。打开开关可连接快捷指令并检查授权。"
+        : "读取快捷指令原始图标。", allowed: automationAllowed == true) { enabled in
+        if enabled { checkAutomation(request: true) } else { openSettings("Privacy_Automation") }
+      }.disabled(requestingAutomation)
       if access.needsRestart && !access.resetting {
         setting("已授权但仍无法截图？", "请先重启 Pointo，仍无法截图时再重置权限。") {
           HStack {
@@ -762,12 +824,20 @@ struct SettingsView: View {
         }
       }
     }
+    .onAppear { refreshPermissions() }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      refreshPermissions()
+    }
     card("选区与图片标注") {
-      switchRow("自动识别窗口", "截图和录屏时，单击选择窗口，拖动框选区域。按空格可临时切换。", $p.snapWindows)
+      switchRow("自动识别窗口", "空格切换窗口吸附。拖动时按 ⇧ 画正方形，按 ⌥ 从中心绘制，可组合使用。", $p.snapWindows)
       setting("默认标注工具") {
         SettingsPopup(selection: $p.initial, label: "默认标注工具")
       }
       switchRow("记住上次使用的标注样式", "沿用上次标注图片时的颜色、线宽等设置。", $p.remember)
+    }
+    card("外观") {
+      switchRow("使用系统强调色", "", $p.theme.followsSystem)
+      ThemeControls()
     }
   }
   @ViewBuilder var keys: some View {

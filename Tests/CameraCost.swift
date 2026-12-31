@@ -44,8 +44,8 @@ func runChecks() {
       autoreleasepool {
         camera.preview(in: canvas, style: CameraStyle())
         handles.add(camera.controls!)
-        camera.suspend()
-        camera.resume {}
+        camera.close()
+        camera.preview(in: canvas, style: CameraStyle())
         handles.add(camera.controls!)
         camera.close()
       }

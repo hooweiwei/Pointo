@@ -7,7 +7,7 @@ final class ScreenshotOutline: NSView {
   weak var owner: Editor?
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  private var drag: (point: CGPoint, rect: CGRect, handle: Int, scale: CGFloat)?
+  private var drag: (point: CGPoint, rect: CGRect, handle: Int, scale: CGFloat, anchor: CGPoint)?
   var cropping: Bool { drag != nil }
 
   var border: CGRect {
@@ -88,19 +88,21 @@ final class ScreenshotOutline: NSView {
       owner.setCrop(owner.renderer.bounds)
       return
     }
-    drag = (owner.window.convertPoint(toScreen: event.locationInWindow), owner.cropRect, i, owner.scale)
+    let frame = owner.window.frame
+    drag = (owner.window.convertPoint(toScreen: event.locationInWindow), owner.cropRect, i, owner.scale,
+      CGPoint(x: frame.midX, y: frame.maxY))
     owner.refresh()
   }
   override func mouseDragged(with event: NSEvent) {
     guard let owner, let drag else { return }
-    // The window moves as its top and left edges grow. Measure in screen coordinates.
+    // Keep the drag in screen coordinates as the window grows around its anchor.
     let p = owner.window.convertPoint(toScreen: event.locationInWindow)
     let rect = owner.resizedCrop(
       drag.rect, handle: drag.handle, dx: ((p.x - drag.point.x) / drag.scale).rounded(),
       dy: ((drag.point.y - p.y) / drag.scale).rounded())
     if rect != owner.cropRect {
       owner.history.sheet.crop = rect == owner.renderer.bounds ? nil : rect
-      owner.fitCanvasExtent()
+      owner.fitCanvasExtent(anchor: drag.anchor)
       owner.canvas.needsDisplay = true
       owner.updateDimensions()
       needsDisplay = true
@@ -112,7 +114,7 @@ final class ScreenshotOutline: NSView {
     let final = owner.cropRect
     owner.history.sheet.crop = drag.rect == owner.renderer.bounds ? nil : drag.rect
     if cancel || final == drag.rect {
-      owner.fitCanvasExtent()
+      owner.fitCanvasExtent(anchor: drag.anchor)
       owner.updateDimensions()
       owner.refresh()
       needsDisplay = true

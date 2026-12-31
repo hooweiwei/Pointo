@@ -13,6 +13,15 @@ struct AnnotationLayout {
   var belowSpace: CGFloat { barHeight + Self.gap - Self.margin - Self.topPadding }
   var aboveSpace: CGFloat { barHeight + Self.gap - Self.margin - 2 }
 
+  // Bounds for the image itself. Keep both toolbar rows available even when
+  // switching to a tool with fewer options. visibleFrame already excludes the Dock.
+  func documentArea(toolbarHeight: CGFloat, tagHeight: CGFloat) -> CGRect {
+    let top = ceil(max(24, tagHeight)) + Self.margin + 5 + 10
+    let bottom = ceil(max(barHeight, toolbarHeight)) + Self.gap - Self.topPadding + 12
+    return CGRect(x: screen.minX + Self.margin, y: screen.minY + bottom,
+      width: max(1, screen.width - 2 * Self.margin), height: max(1, floor(screen.height - top - bottom)))
+  }
+
   func preview(pixels: CGSize, anchor: CGRect?) -> (frame: CGRect, scale: CGFloat) {
     let native = anchor.map { $0.width / pixels.width } ?? 1
     let large =

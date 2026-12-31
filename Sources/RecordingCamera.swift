@@ -39,7 +39,7 @@ struct CameraStyle: Codable, Equatable {
   }
 }
 
-// All blocking capture operations are serialized, including rapid off/on and pause/resume.
+// All blocking capture operations are serialized, including rapid off/on.
 private final class CameraSource {
   private static let queue = DispatchQueue(label: "Pointo.camera", qos: .userInitiated)
   private let session = AVCaptureSession()
@@ -218,8 +218,6 @@ final class RecordingCamera: ObservableObject {
   private var style = CameraStyle()
   private var anchor = CGPoint(x: 1, y: 1)
   private var generation = 0
-  private var ready: (() -> Void)?
-  private var suspended = false
   var controls: NSPanel? { handle }
 
   func toggle(in view: RecordingCanvas, defaults: CameraStyle) {
@@ -269,7 +267,6 @@ final class RecordingCamera: ObservableObject {
     panel.order(.above, relativeTo: window.windowNumber)
     enabled = true
     starting = false
-    complete()
   }
 
   private func makePanel() -> NSPanel {
@@ -323,11 +320,6 @@ final class RecordingCamera: ObservableObject {
     layout()
   }
 
-  private func complete() {
-    let action = ready
-    ready = nil
-    action?()
-  }
   private func fail(_ message: String) {
     close()
     notice(message, .warning)
@@ -345,16 +337,6 @@ final class RecordingCamera: ObservableObject {
     source = nil
     starting = false
   }
-  func suspend() {
-    suspended = enabled
-    detach()
-  }
-  func resume(_ completion: @escaping () -> Void) {
-    guard suspended else { completion(); return }
-    suspended = false
-    ready = completion
-    launch()
-  }
   func shutdown() {
     close()
     reusablePanel?.contentView = nil
@@ -362,10 +344,8 @@ final class RecordingCamera: ObservableObject {
   }
 
   func close() {
-    suspended = false
     enabled = false
     detach()
-    complete()
   }
 
   #if CHECKS

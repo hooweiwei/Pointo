@@ -232,9 +232,10 @@ final class RecordingCanvas: NSView, NSTextFieldDelegate {
 enum RecordingLayout {
   static let ratios = [(16, 9), (1, 1), (4, 3), (9, 16)]
   static func fit(_ rect: CGRect, in screen: CGRect, ratio: (Int, Int)) -> CGRect {
-    let factor = CGFloat(ratio.0) / CGFloat(ratio.1)
-    let h = min(rect.height, (screen.maxX - rect.minX) / factor)
-    return CGRect(x: rect.minX, y: rect.maxY - h, width: h * factor, height: h)
+    // Multiply first so an exact pixel boundary survives even-pixel encoding.
+    let width = min(screen.maxX - rect.minX, rect.height * CGFloat(ratio.0) / CGFloat(ratio.1))
+    let height = min(rect.height, width * CGFloat(ratio.1) / CGFloat(ratio.0))
+    return CGRect(x: rect.minX, y: rect.maxY - height, width: width, height: height)
   }
   static func toolbar(for rect: CGRect, size: CGSize, screen: CGRect) -> CGRect {
     let gap = AnnotationLayout.gap

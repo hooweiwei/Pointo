@@ -10,27 +10,23 @@ struct RecordingSource {
     _ target: CaptureTarget, screen: NSScreen, displayID: CGDirectDisplayID,
     panels: [NSPanel], ink: CGWindowID?
   ) async throws -> Self {
+    let rect: CGRect
+    let windowID: CGWindowID?
     switch target {
     case .window(let choice):
-      let content = try await SCShareableContent.excludingDesktopWindows(
-        false, onScreenWindowsOnly: true)
-      guard
-        let window = content.windows.first(where: {
-          $0.windowID == choice.id
-            && CaptureWindows.includes(choice.id, owner: $0.owningApplication?.processID)
-        })
-      else { throw Failure("找不到所选窗口，请重新选择。") }
-      let filter = SCContentFilter(desktopIndependentWindow: window)
-      return Self(filter: filter, size: window.frame.size, region: nil)
-    case .region(let rect):
-      let (filter, content) = try await CaptureWindows.scrollingFilter(
-        displayID: displayID, panels: panels, ink: ink)
-      guard let display = content.displays.first(where: { $0.displayID == displayID }),
-        display.frame.size == screen.frame.size,
-        CGRect(origin: .zero, size: screen.frame.size).contains(rect)
-      else { throw Failure("屏幕尺寸已改变，请重新选择录屏区域。") }
-      return Self(filter: filter, size: rect.size, region: rect)
+      rect = choice.frame
+      windowID = choice.id
+    case .region(let area):
+      rect = area
+      windowID = nil
     }
+    let (filter, content) = try await CaptureWindows.captureFilter(
+      displayID: displayID, panels: panels, ink: ink, windowID: windowID)
+    guard let display = content.displays.first(where: { $0.displayID == displayID }),
+      display.frame.size == screen.frame.size,
+      CGRect(origin: .zero, size: screen.frame.size).contains(rect)
+    else { throw Failure("屏幕尺寸已改变，请重新选择录屏区域。") }
+    return Self(filter: filter, size: rect.size, region: rect)
   }
 
   static func pixels(_ size: CGSize, scale: CGFloat, quality: Int) throws -> CGSize {

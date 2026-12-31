@@ -82,7 +82,10 @@ enum CaptureWindows {
       excludingWindows: content.windows.filter { ids.contains($0.windowID) })
   }
 
-  @MainActor static func scrollingFilter(displayID: CGDirectDisplayID, panels: [NSPanel], ink: CGWindowID? = nil)
+  @MainActor static func captureFilter(
+    displayID: CGDirectDisplayID, panels: [NSPanel], ink: CGWindowID? = nil,
+    windowID: CGWindowID? = nil
+  )
     async throws -> (SCContentFilter, SCShareableContent)
   {
     let ids = Set(panels.compactMap { CGWindowID(exactly: $0.windowNumber) })
@@ -100,6 +103,14 @@ enum CaptureWindows {
       if let ink, !registered.contains(ink) {
         if attempt < 3 { continue }
         throw Failure("无法载入录屏标注层，请重新选择录屏区域。")
+      }
+      if let windowID {
+        // A window crop must never fall back to the contents of the display.
+        guard let ink, let overlay = content.windows.first(where: { $0.windowID == ink }),
+          let window = content.windows.first(where: { $0.windowID == windowID && $0.isOnScreen }),
+          includes(windowID, owner: window.owningApplication?.processID)
+        else { throw Failure("找不到所选窗口或标注层，请重新选择。") }
+        return (SCContentFilter(display: display, including: [window, overlay]), content)
       }
       if attempt < 3 && !hasHost && !ids.isSubset(of: registered) { continue }
       return (filter(display, content: content, overlays: ids, ink: ink), content)
@@ -171,12 +182,31 @@ final class SelectionView: NSView {
     window?.makeFirstResponder(self)
   }
 
+  private var modifiers: NSEvent.ModifierFlags = []
+
   var selectionRect: NSRect? {
     guard let s = startPoint, let c = currentPoint else { return nil }
-    let r = NSRect(
-      x: min(s.x, c.x), y: min(s.y, c.y), width: abs(s.x - c.x), height: abs(s.y - c.y))
-    let clipped = r.intersection(bounds)
-    return clipped.width < 4 || clipped.height < 4 ? nil : clipped
+    let centered = modifiers.contains(.option)
+    let dx = c.x - s.x, dy = c.y - s.y
+    let left = s.x - bounds.minX, right = bounds.maxX - s.x
+    let top = s.y - bounds.minY, bottom = bounds.maxY - s.y
+    let limitX = centered ? min(left, right) : (dx < 0 ? left : right)
+    let limitY = centered ? min(top, bottom) : (dy < 0 ? top : bottom)
+    var w = min(abs(dx), limitX), h = min(abs(dy), limitY)
+    if modifiers.contains(.shift) {
+      w = min(max(abs(dx), abs(dy)), limitX, limitY)
+      h = w
+    }
+    let r = CGRect(x: centered || dx < 0 ? s.x - w : s.x,
+                   y: centered || dy < 0 ? s.y - h : s.y,
+                   width: centered ? 2 * w : w, height: centered ? 2 * h : h)
+    return r.width < 4 || r.height < 4 ? nil : r
+  }
+
+  override func flagsChanged(with event: NSEvent) {
+    guard startPoint != nil else { return }
+    modifiers = event.modifierFlags
+    needsDisplay = true
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -234,6 +264,7 @@ final class SelectionView: NSView {
   }
 
   override func mouseDown(with event: NSEvent) {
+    modifiers = event.modifierFlags
     startPoint = convert(event.locationInWindow, from: nil)
     dragged = false
     currentPoint = startPoint
@@ -241,6 +272,7 @@ final class SelectionView: NSView {
     needsDisplay = true
   }
   override func mouseDragged(with event: NSEvent) {
+    modifiers = event.modifierFlags
     currentPoint = convert(event.locationInWindow, from: nil)
     if let startPoint, let currentPoint, startPoint.distance(currentPoint) >= 4 { dragged = true }
     needsDisplay = true
@@ -250,8 +282,9 @@ final class SelectionView: NSView {
     onFinish?(long ? .region(window.frame.intersection(bounds)) : .window(window))
   }
   override func mouseUp(with event: NSEvent) {
+    modifiers = event.modifierFlags
     currentPoint = convert(event.locationInWindow, from: nil)
-    if let r = selectionRect {
+    if let r = selectionRect, let startPoint, let currentPoint, startPoint.distance(currentPoint) >= 4 {
       onFinish?(.region(r))
     } else if !dragged, let startPoint, let currentPoint, startPoint.distance(currentPoint) < 4,
       let hovered

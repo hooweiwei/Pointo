@@ -23,6 +23,11 @@ final class InlineText: NSTextView {
     ).fill()
   }
   override func mouseDown(with event: NSEvent) {
+    if event.clickCount == 2, string.isEmpty, let owner = (superview as? Canvas)?.owner,
+      owner.isDocument, owner.zoom > 1 {
+      owner.showOverview()
+      return
+    }
     resizing = convert(event.locationInWindow, from: nil).x >= bounds.maxX - 7
     if !resizing { super.mouseDown(with: event) }
   }
@@ -137,6 +142,11 @@ final class Canvas: NSView {
   private var overviewPress: (point: CGPoint, tool: Tool)?
   private var windowGrip: CGPoint?
   private var panStart: CGPoint?
+  // A double click delivers a real single click first. Restore its undo/redo
+  // state only for a standalone dot or number, never for a completed stroke.
+  private var singleClick: (tool: Tool, history: History)?
+  func clearClick() { singleClick = nil }
+
   override func keyUp(with e: NSEvent) {
     if e.keyCode == 49 { hand = false } else { super.keyUp(with: e) }
   }
@@ -156,7 +166,11 @@ final class Canvas: NSView {
         owner.zoom * exp(e.scrollingDeltaY * 0.015), at: convert(e.locationInWindow, from: nil))
     } else if owner.zoom > 1 {
       let unit: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 32
-      owner.moveView(owner.pan.offset(e.scrollingDeltaX * unit, e.scrollingDeltaY * unit))
+      if owner.isDocument && e.modifierFlags.contains(.shift) && e.scrollingDeltaX == 0 {
+        owner.moveView(owner.pan.offset(e.scrollingDeltaY * unit, 0))
+      } else {
+        owner.moveView(owner.pan.offset(e.scrollingDeltaX * unit, e.scrollingDeltaY * unit))
+      }
     }
   }
   override func menu(for event: NSEvent) -> NSMenu? { owner?.markMenu(at: point(event)) }
@@ -173,6 +187,17 @@ final class Canvas: NSView {
     let additive = e.modifierFlags.contains(.shift)
     if hand {
       windowGrip = e.locationInWindow
+      return
+    }
+    let previous = singleClick
+    clearClick()
+    if owner.isDocument, owner.zoom > 1, owner.tool != .select, owner.tool != .picker,
+      e.clickCount == 2, owner.before == nil {
+      if let previous, previous.tool == owner.tool, owner.history.undo.last == previous.history.sheet {
+        owner.history = previous.history
+        owner.changed()
+      }
+      owner.showOverview()
       return
     }
     let wasTyping = owner.typing != nil
@@ -193,10 +218,17 @@ final class Canvas: NSView {
         return
       }
     }
+    if owner.isDocument, owner.zoom > 1, !wasTyping, owner.tool == .number || owner.tool.isPen {
+      singleClick = (owner.tool, owner.history)
+    }
     owner.down(p, double: e.clickCount > 1, additive: additive,
                copying: e.modifierFlags.contains(.option))
     if owner.tool == .select, !wasTyping, !additive, owner.selection == nil, owner.typing == nil {
-      windowGrip = e.locationInWindow
+      if owner.isDocument && owner.zoom > 1 {
+        panStart = convert(e.locationInWindow, from: nil).offset(-owner.pan.x, -owner.pan.y)
+      } else {
+        windowGrip = e.locationInWindow
+      }
     }
   }
   override func mouseDragged(with e: NSEvent) {
@@ -206,12 +238,14 @@ final class Canvas: NSView {
       owner?.layout()
       return
     }
+    clearClick()
     if let panStart {
       owner?.moveView(convert(e.locationInWindow, from: nil).offset(-panStart.x, -panStart.y))
       return
     }
     if let press = overviewPress, let owner {
-      guard point(e).distance(press.point) * owner.scale >= 3 else { return }
+      guard press.tool != .number, press.tool != .text,
+        point(e).distance(press.point) * owner.scale >= 3 else { return }
       overviewPress = nil
       guard owner.tool == press.tool else { return }
       if press.tool != .select { owner.down(press.point, double: false) }
@@ -225,8 +259,7 @@ final class Canvas: NSView {
     overviewPress = nil
     owner?.endDrag()
     guard let press, let owner, press.tool == owner.tool, owner.zoom == 1 else { return }
-    if press.tool == .number { owner.down(press.point, double: false) }
-    owner.focusDocument(at: press.point, editText: press.tool == .text)
+    owner.focusDocument(at: press.point)
   }
   override func keyDown(with e: NSEvent) { if owner?.handle(e) != true { super.keyDown(with: e) } }
 }

@@ -49,7 +49,7 @@ final class RecordingSession: ObservableObject {
   @Published private(set) var phase = Phase.ready
   @Published var options = RecordingOptions.load()
   @Published private var seconds = 0
-  private var target: CaptureTarget
+  private(set) var target: CaptureTarget
   private let screen: NSScreen
   private let id: CGDirectDisplayID
   private let engine: RecordingChain
@@ -64,7 +64,8 @@ final class RecordingSession: ObservableObject {
   private var startedAt: TimeInterval?
   private var elapsedBeforePause: TimeInterval = 0
   var canStop: Bool { phase == .live || phase == .paused }
-  var canTogglePause: Bool { canStop && !updating }
+  var canTogglePause: Bool { canStop && !updating && (phase != .paused || !camera.starting) }
+  var canConfigure: Bool { phase == .ready || canStop }
   var pauseLabel: String {
     if phase == .resuming || phase == .pausing { return statusText }
     return phase == .paused ? "继续录制" : "暂停录制"
@@ -111,7 +112,7 @@ final class RecordingSession: ObservableObject {
   private let canvas = RecordingCanvas()
   let camera = RecordingCamera()
   func toggleCamera() {
-    guard canAnnotate, phase == .live || phase == .ready else { return }
+    guard canAnnotate, canConfigure else { return }
     camera.toggle(in: canvas, defaults: options.camera ?? CameraStyle())
   }
   private let border = RecordingBorder()
@@ -138,7 +139,7 @@ final class RecordingSession: ObservableObject {
     hasMarks = false
   }
   @Published var tool: Tool? { didSet { updateInput() } }
-  var canAnnotate: Bool { ink != nil }
+  private var canAnnotate: Bool { ink != nil }
   var showingTools: Bool { panel.isVisible }
   var requiresStatus: Bool { canStop || [.pausing, .resuming, .saving].contains(phase) }
   var movable: Bool { canAnnotate && frame.size != screen.frame.size && phase == .ready }
@@ -218,7 +219,9 @@ final class RecordingSession: ObservableObject {
     let ratio = RecordingLayout.ratios.first { abs(aspect - CGFloat($0.0) / CGFloat($0.1)) < 0.001 }
     let label = ratio.map { "\($0.0):\($0.1)" } ?? String(format: "%.2f:1", aspect)
     if ratioName != label { ratioName = label }
-    let caption = "\(Int(size.width)) × \(Int(size.height))  ·  \(label)"
+    var prefix = ""
+    if case .window = target { prefix = "仅此窗口 · 开录后固定取景  ·  " }
+    let caption = prefix + "\(Int(size.width)) × \(Int(size.height))  ·  \(label)"
     if dimensions.stringValue != caption { dimensions.stringValue = caption }
     let title = full ? "切换为框选或窗口录屏  F" : "切换为全屏录屏  F"
     if switcher.title != title { switcher.title = title }
@@ -272,11 +275,16 @@ final class RecordingSession: ObservableObject {
     syncRegion()
     updateInput()
   }
-  private func syncRegion() {
-    target = .region(
-      CGRect(
-        x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY, width: frame.width,
-        height: frame.height))
+  private func syncRegion(manual: Bool = true) {
+    let rect = CGRect(x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY,
+                      width: frame.width, height: frame.height)
+    switch target {
+    case .window(let window):
+      if manual { follow?.invalidate() }
+      target = .window(SnapWindow(id: window.id, frame: rect))
+    case .region:
+      target = .region(rect)
+    }
     layout()
   }
 
@@ -315,10 +323,11 @@ final class RecordingSession: ObservableObject {
   }
 
   func toggle(_ key: WritableKeyPath<RecordingOptions, Bool>) {
-    guard !updating, phase == .live || phase == .ready else { return }
+    guard !updating, canConfigure else { return }
     var next = options
     next[keyPath: key].toggle()
-    if phase == .ready {
+    let current = phase
+    if current == .ready || (current == .paused && !(next.microphone && !options.microphone)) {
       options = next
       return
     }
@@ -327,16 +336,16 @@ final class RecordingSession: ObservableObject {
       defer { updating = false }
       do {
         if next.microphone && !options.microphone {
-          guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure("请允许使用麦克风") }
+          try await checkMicrophone(next)
         }
-        guard phase == .live else { return }
-        try await engine.update(next)
-        if phase == .live { options = next }
-      } catch { if phase == .live { notice("无法切换：" + error.localizedDescription, .warning) } }
+        guard phase == current else { return }
+        if current == .live { try await engine.update(next) }
+        if phase == current { options = next }
+      } catch { if phase == current { notice("无法切换：" + error.localizedDescription, .warning) } }
     }
   }
   func toggleKeys() {
-    guard canAnnotate else { return }
+    guard canConfigure, canAnnotate else { return }
     if !shortcuts && !AXIsProcessTrusted() {
       if pointoAlert("显示教学快捷键？", "需要辅助功能权限。只显示带 ⌘ 或 ⌃ 的组合键，不显示普通打字。授权后请再次点击。", ["前往设置", "取消"]) == 0
       {
@@ -394,17 +403,18 @@ final class RecordingSession: ObservableObject {
     panel.isOpaque = false
     outline = overlay(border)
     outline?.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
+    canvas.session = self
+    ink = overlay(canvas)
     switch target {
     case .region(let rect):
-      canvas.session = self
-      ink = overlay(canvas)
       frame = CGRect(
         x: screen.frame.minX + rect.minX, y: screen.frame.maxY - rect.maxY,
         width: rect.width, height: rect.height)
     case .window(let choice):
-      frame = CGRect(
-        x: screen.frame.minX + choice.frame.minX, y: screen.frame.maxY - choice.frame.maxY,
-        width: choice.frame.width, height: choice.frame.height)
+      let rect = choice.frame.intersection(CGRect(origin: .zero, size: screen.frame.size))
+      target = .window(SnapWindow(id: choice.id, frame: rect))
+      frame = CGRect(x: screen.frame.minX + rect.minX, y: screen.frame.maxY - rect.maxY,
+                     width: rect.width, height: rect.height)
       let watcher = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
         self?.track(choice.id)
       }
@@ -434,9 +444,11 @@ final class RecordingSession: ObservableObject {
     let next = CGRect(
       x: rect.minX, y: (NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY) - rect.maxY,
       width: rect.width, height: rect.height)
-    if next != frame {
-      frame = next
-      layout()
+    let visible = next.intersection(screen.frame)
+    guard !visible.isEmpty else { return }
+    if visible != frame {
+      frame = visible
+      syncRegion(manual: false)
     }
     if outline?.isVisible == false { outline?.orderFrontRegardless() }
   }
@@ -495,6 +507,19 @@ final class RecordingSession: ObservableObject {
     }
   }
 
+  @MainActor private func checkMicrophone(_ options: RecordingOptions) async throws {
+    let granted = await AVCaptureDevice.requestAccess(for: .audio)
+    try Task.checkCancellation()
+    guard granted else { throw Failure("请在系统设置中允许 Pointo 使用麦克风，或关闭麦克风后重试。") }
+    guard
+      options.device.isEmpty
+        ? AVCaptureDevice.default(for: .audio) != nil
+        : options.devices.contains(where: { $0.uniqueID == options.device })
+    else {
+      throw Failure("麦克风不可用，请检查录屏设置。")
+    }
+  }
+
   func begin() {
     guard phase == .ready, !camera.starting else { return }
     removeBadges()
@@ -506,16 +531,7 @@ final class RecordingSession: ObservableObject {
     job = Task { @MainActor in
       do {
         if options.microphone {
-          let granted = await AVCaptureDevice.requestAccess(for: .audio)
-          try Task.checkCancellation()
-          guard granted else { throw Failure("请在系统设置中允许 Pointo 使用麦克风，或关闭麦克风后重试。") }
-          guard
-            options.device.isEmpty
-              ? AVCaptureDevice.default(for: .audio) != nil
-              : options.devices.contains(where: { $0.uniqueID == options.device })
-          else {
-            throw Failure("麦克风不可用，请检查录屏设置。")
-          }
+          try await checkMicrophone(options)
         }
         try Task.checkCancellation()
         phase = .countdown
@@ -526,6 +542,8 @@ final class RecordingSession: ObservableObject {
           seconds -= 1
           layout()
         }
+        // SCRecordingOutput ends when its stream configuration changes.
+        follow?.invalidate()
         let source = try await RecordingSource.resolve(
           target, screen: screen, displayID: id, panels: [panel, outline, camera.controls].compactMap { $0 },
           ink: ink.flatMap { CGWindowID(exactly: $0.windowNumber) })
@@ -595,13 +613,12 @@ final class RecordingSession: ObservableObject {
     if options.hideBorder == true {
       outline?.orderOut(nil)
       outline = nil
-      follow?.invalidate()
     } else {
       border.live = true
     }
     controller.status?.isVisible = true
     controller.status?.button?.imagePosition = .imageLeading
-    controller.status?.button?.toolTip = canAnnotate ? "Pointo · 停止录屏或标注" : "Pointo · 停止录屏"
+    controller.status?.button?.toolTip = "Pointo · 停止录屏或标注"
     seconds = 0
     startClock()
   }
@@ -610,7 +627,7 @@ final class RecordingSession: ObservableObject {
     guard canTogglePause else { return }
     if phase == .live {
       phase = .pausing
-      camera.suspend()
+      // The video-only preview stays live while the recording stream is stopped.
       if let startedAt { elapsedBeforePause += ProcessInfo.processInfo.systemUptime - startedAt }
       startedAt = nil
       timer?.invalidate()
@@ -623,9 +640,9 @@ final class RecordingSession: ObservableObject {
     } else {
       phase = .resuming
       controller.status?.button?.title = " 正在继续…"
-      camera.resume { [weak self] in
-        guard let self, self.phase == .resuming else { return }
-        Task { @MainActor in await self.engine.resume(self.options) }
+      Task { @MainActor in
+        guard phase == .resuming else { return }
+        await engine.resume(options)
       }
     }
   }
@@ -647,7 +664,7 @@ final class RecordingSession: ObservableObject {
     guard phase == .resuming else { return }
     phase = .live
     border.paused = false
-    controller.status?.button?.toolTip = canAnnotate ? "Pointo · 停止录屏或标注" : "Pointo · 停止录屏"
+    controller.status?.button?.toolTip = "Pointo · 停止录屏或标注"
     updateKeys()
     startClock()
   }

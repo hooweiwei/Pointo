@@ -57,6 +57,11 @@ struct RecordingControls: View {
       session.tool = session.tool == tool ? nil : tool
     }
   }
+  private var cameraLabel: String {
+    if camera.starting { return "取消开启摄像头" }
+    if session.phase == .paused && camera.enabled { return "暂停中仍在预览，点击关闭摄像头" }
+    return "摄像头画中画"
+  }
   @State private var delayOpen = false
   var body: some View {
     toolbarRow(shadow: false) {
@@ -66,7 +71,7 @@ struct RecordingControls: View {
         ToolbarGrip(position: session.toolbarPosition) { [weak session] in session?.layout() }
           .frame(width: 16, height: 32)
         Group {
-          if session.phase == .ready && session.canAnnotate {
+          if session.phase == .ready {
             icon("移动选区，拖动边缘调整大小", Image(nsImage: MainGlyph.select.image), active: true) {
               session.tool = nil
             }
@@ -87,7 +92,7 @@ struct RecordingControls: View {
                 .help("以左上角为锚点调整为 " + name)
             }
             toolbarDivider
-          } else if recording && session.canAnnotate {
+          } else if recording {
             drawing(.pen, MainGlyph.pen.image)
             drawing(.line, SecondaryGlyph.masterLine.image)
             drawing(.arrow, SecondaryGlyph.masterArrow.image)
@@ -102,19 +107,21 @@ struct RecordingControls: View {
               .disabled(!session.hasMarks)
             toolbarDivider
           }
+        }.disabled(locked)
+        Group {
           option("录制麦克风", session.options.microphone ? "mic" : "mic-off", \.microphone)
-          option(session.canAnnotate ? (camera.starting ? "取消开启摄像头" : "摄像头画中画") : "仅框选和全屏录制支持摄像头",
+          option(cameraLabel,
             Image(systemName: camera.enabled || camera.starting ? "video" : "video.slash"),
             enabled: camera.enabled || camera.starting) { session.toggleCamera() }
-            .disabled(!session.canAnnotate)
           option("录制系统声音", session.options.audio ? "sound" : "sound-off", \.audio)
           option("录制鼠标点击", "click", \.clicks)
           option("显示快捷键（⌘ 或 ⌃ 组合键）", "keys", enabled: session.shortcuts) {
             session.toggleKeys()
-          }.disabled(!session.canAnnotate)
-          toolbarDivider
-          icon("快照并保存到录屏文件夹  空格", glyph("camera")) { session.snapshot() }
-        }.disabled(locked)
+          }
+        }.disabled(!session.canConfigure)
+        toolbarDivider
+        icon("快照并保存到录屏文件夹  空格", glyph("camera")) { session.snapshot() }
+          .disabled(locked)
         if session.phase == .ready {
           Button {
             delayOpen.toggle()

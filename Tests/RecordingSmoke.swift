@@ -2,7 +2,7 @@ import AVFoundation
 import ScreenCaptureKit
 import SwiftUI
 
-// Capture only this test's generated window. Never fall back to a display or request TCC access.
+// Include only the generated window and its simulated camera. Never request TCC access.
 func runChecks() {
   setbuf(stdout, nil)
   guard CGDisplayIsAsleep(CGMainDisplayID()) == 0 else {
@@ -34,9 +34,7 @@ func runChecks() {
       let fixture = RecordingCanvas(frame: CGRect(origin: .zero, size: window.frame.size))
       window.contentView = fixture
       window.orderFrontRegardless()
-      let camera = RecordingCamera()
-      camera.preview(in: fixture, style: CameraStyle())
-      defer { camera.shutdown() }
+
       let overlay = NSPanel(
         contentRect: window.frame, styleMask: .borderless, backing: .buffered, defer: false)
       overlay.backgroundColor = .systemRed
@@ -48,9 +46,13 @@ func runChecks() {
         window.close()
       }
       try await Task.sleep(for: .milliseconds(350))
-      let screen = activeScreen()
+      let screen = NSScreen.screens[0]
+      let rect = CGRect(x: window.frame.minX, y: screen.frame.maxY - window.frame.maxY,
+                        width: window.frame.width, height: window.frame.height)
+      controller.prefsWindow = window
+      defer { controller.prefsWindow = nil }
       let session = RecordingSession(
-        target: .region(CGRect(x: 100, y: 100, width: 440, height: 300)),
+        target: .window(SnapWindow(id: CGWindowID(window.windowNumber), frame: rect)),
         screen: screen, id: CGMainDisplayID())
       controller.video = session
       let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -66,16 +68,31 @@ func runChecks() {
             && $0.owningApplication?.processID == getpid()
         })
       else { throw Failure("Test window not shareable") }
-      let source = RecordingSource(
-        filter: SCContentFilter(desktopIndependentWindow: own),
-        size: own.frame.size, region: nil)
+
       guard
         let ink = NSApp.windows.first(where: { $0.isVisible && ($0.contentView as? RecordingCanvas)?.session === session }),
         content.windows.contains(where: {
           $0.windowID == CGWindowID(ink.windowNumber)
         })
       else { throw Failure("Missing annotation window in ScreenCaptureKit") }
-      print("PASS ScreenCaptureKit sees the empty annotation layer")
+      session.proportion((1, 1))
+      guard case .window(let crop) = session.target, crop.frame.width == crop.frame.height,
+        crop.id == own.windowID, let canvas = ink.contentView as? RecordingCanvas
+      else { throw Failure("Window crop lost isolation") }
+      session.proportion((22, 15))
+      let source: RecordingSource
+      if CGPreflightScreenCaptureAccess() {
+        session.camera.preview(in: canvas, style: CameraStyle())
+        source = try await RecordingSource.resolve(session.target, screen: screen,
+          displayID: CGMainDisplayID(), panels: [], ink: CGWindowID(ink.windowNumber))
+        guard source.region == rect else { throw Failure("Unexpected recording crop") }
+        print("PASS isolated window crop and separate camera overlay configured")
+      } else {
+        session.camera.preview(in: fixture, style: CameraStyle())
+        source = RecordingSource(filter: SCContentFilter(desktopIndependentWindow: own),
+                                 size: own.frame.size, region: nil)
+        print("SKIP multi-window filter without display permission")
+      }
       try await session.start(source, file: url)
       for _ in 0..<100 where session.phase == .starting {
         try await Task.sleep(for: .milliseconds(50))

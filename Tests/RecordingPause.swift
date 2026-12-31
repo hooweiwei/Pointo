@@ -94,6 +94,7 @@ func runChecks() {
         .first(where: { $0.session === session }) else { throw Failure("Missing recording canvas") }
       session.camera.preview(in: canvas, style: CameraStyle())
       let originalPosition = canvas.cameraRect
+      let originalPreview = canvas.subviews.last!
       try await session.start(source, file: file)
       @MainActor func waitFor(_ state: RecordingSession.Phase) async throws {
         for _ in 0..<500 where session.phase != state { try await Task.sleep(for: .milliseconds(20)) }
@@ -123,7 +124,11 @@ func runChecks() {
       precondition(session.phase == .pausing && !controller.canInvoke(71))
       try await waitFor(.paused)
       checkMenu("继续录制")
-      precondition(canvas.cameraRect.isNull && session.camera.controls == nil)
+      precondition(canvas.cameraRect == originalPosition && canvas.subviews.last === originalPreview)
+      let clicks = session.options.clicks
+      session.toggle(\.clicks)
+      precondition(session.options.clicks != clicks && !session.updating)
+      session.toggle(\.clicks)
       let frozen = session.timeText
       try await Task.sleep(for: .milliseconds(1300))
       precondition(status.isVisible && status.button!.title.contains("Ⅱ") && session.tool == nil)
@@ -137,7 +142,7 @@ func runChecks() {
       controller.invoke(71)
       try await waitFor(.live)
       try await Task.sleep(for: .milliseconds(650))
-      precondition(canvas.cameraRect == originalPosition && session.camera.enabled)
+      precondition(canvas.cameraRect == originalPosition && session.camera.enabled && canvas.subviews.last === originalPreview)
       precondition(!session.showingTools && segments.count == 2 && status.button!.title.contains("●"))
       controller.invoke(70)
       session.toggle(\.clicks)
@@ -148,13 +153,17 @@ func runChecks() {
       session.togglePause()
       try await waitFor(.paused)
       precondition(session.timeText == "00:01")
+      session.toggleCamera()
+      precondition(!session.camera.enabled && canvas.cameraRect.isNull)
+      session.toggleCamera()
+      precondition(session.camera.enabled && canvas.cameraRect == originalPosition)
       print("PASS resume with hidden tools, fractional seconds retained, live option interlock")
       controller.invoke(62)
       controller.invoke(62)
       try await waitFor(.ended)
       precondition(!status.isVisible && controller.video == nil && segments.allSatisfy { $0.stops == 1 })
       precondition(!session.camera.enabled && session.camera.controls == nil)
-      print("PASS simulated camera suspended, resumed and released")
+      print("PASS camera preview retained across pause, manually toggled and released")
       let asset = AVURLAsset(url: file)
       let duration = try await asset.load(.duration).seconds
       let audio = try await asset.loadTracks(withMediaType: .audio)
