@@ -158,7 +158,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
           NSApp.terminate(nil)
           return nil
         }
-        if e.keyCode == 13, self.prefsWindow?.isKeyWindow == true {
+        if e.keyCode == 13, let window = self.prefsWindow, window.isKeyWindow {
+          window.performClose(nil)
           return nil
         }
       }
