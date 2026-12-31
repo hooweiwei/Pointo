@@ -1,14 +1,15 @@
 import AppKit
 
 final class RecordingBorder: NSView {
+  var paused = false { didSet { needsDisplay = true } }
   var live = false { didSet { needsDisplay = true } }
 
   override func draw(_ dirtyRect: NSRect) {
-    Self.stroke(bounds.insetBy(dx: 7, dy: 7), live: live)
+    Self.stroke(bounds.insetBy(dx: 7, dy: 7), live: live, paused: paused)
   }
 
-  static func stroke(_ rect: CGRect, live: Bool) {
-    let color = live ? NSColor.systemRed : Preferences.shared.theme.color
+  static func stroke(_ rect: CGRect, live: Bool, paused: Bool = false) {
+    let color = paused ? NSColor.systemOrange : live ? NSColor.systemRed : Preferences.shared.theme.color
     color.withAlphaComponent(0.85).setStroke()
     let edge = NSBezierPath(rect: rect)
     edge.lineWidth = 1.5
@@ -64,12 +65,23 @@ struct RecordingMark {
 final class RecordingCanvas: NSView, NSTextFieldDelegate {
   private var field: NSTextField?
   private var edges = Set<CGRectEdge>()
+  var cameraRect = CGRect.null {
+    didSet {
+      guard label != nil, oldValue != cameraRect else { return }
+      setNeedsDisplay(hintFrame(avoiding: oldValue).union(hintArea).insetBy(dx: -2, dy: -2))
+    }
+  }
   private var label: NSAttributedString?
-  var hintArea: CGRect {
+  var hintArea: CGRect { hintFrame(avoiding: cameraRect) }
+  private func hintFrame(avoiding camera: CGRect) -> CGRect {
     guard let label else { return .null }
     let size = label.size()
-    return CGRect(x: bounds.maxX - size.width - 28, y: bounds.maxY - size.height - 22,
+    let area = CGRect(x: bounds.maxX - size.width - 28, y: bounds.maxY - size.height - 22,
       width: size.width, height: size.height).insetBy(dx: -12, dy: -6)
+    guard area.intersects(camera) else { return area }
+    let left = area.offsetBy(dx: 16 - area.minX, dy: 0)
+    if !left.intersects(camera) { return left }
+    return area.offsetBy(dx: 0, dy: max(0, camera.minY - area.height - 8) - area.minY)
   }
   var hint = "" {
     didSet {

@@ -57,6 +57,11 @@ enum CaptureWindows {
     let exceptions = Set([settingsID, ink].compactMap { $0 })
     let mode = strategy(processes: processes, listed: Set(own.map(\.processID)), host: getpid(),
       panels: overlays, registered: Set(content.windows.map(\.windowID)))
+    // Exclude future control windows too when a camera is enabled mid-recording.
+    if ink != nil, own.contains(where: { $0.processID == getpid() }) {
+      return SCContentFilter(display: display, excludingApplications: own,
+        exceptingWindows: content.windows.filter { exceptions.contains($0.windowID) })
+    }
     switch mode {
     case .otherApps:
       // The last resort for scrolling only. Never start an unfiltered capture.

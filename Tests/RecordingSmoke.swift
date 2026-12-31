@@ -83,6 +83,23 @@ func runChecks() {
         })
       else { throw Failure("Live indicator or outline missing") }
       try await Task.sleep(for: .milliseconds(700))
+      controller.invoke(71)
+      for _ in 0..<200 where session.phase == .pausing { try await Task.sleep(for: .milliseconds(50)) }
+      guard session.phase == .paused, status.button?.title.hasPrefix(" Ⅱ ") == true else {
+        throw Failure("Pause failed")
+      }
+      let frozen = session.timeText
+      window.backgroundColor = .systemYellow
+      window.display()
+      try await Task.sleep(for: .seconds(2))
+      guard session.timeText == frozen else { throw Failure("Paused clock advanced") }
+      window.backgroundColor = .systemBlue
+      window.display()
+      controller.invoke(71)
+      for _ in 0..<200 where session.phase == .resuming { try await Task.sleep(for: .milliseconds(50)) }
+      guard session.phase == .live else { throw Failure("Resume failed") }
+      try await Task.sleep(for: .milliseconds(700))
+      print("PASS pause, frozen clock and resume")
       session.toggle(\.clicks)
       for _ in 0..<120 where session.updating { try await Task.sleep(for: .milliseconds(50)) }
       guard session.options.clicks else { throw Failure("Could not change click indicator live") }
@@ -117,6 +134,9 @@ func runChecks() {
         window.display()
         try await Task.sleep(for: .milliseconds(100))
       }
+      session.togglePause()
+      for _ in 0..<200 where session.phase == .pausing { try await Task.sleep(for: .milliseconds(50)) }
+      guard session.phase == .paused else { throw Failure("Second pause failed") }
       session.stop()
       session.stop()
       for _ in 0..<200 where session.phase != .ended {

@@ -253,7 +253,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         i.keyEquivalentModifierMask = modifiers(key)
       }
     }
-    func command(_ tag: Int) {
+    func command(_ tag: Int, label: String? = nil, symbol: String? = nil) {
       guard let action = globalActions.first(where: { $0.tag == tag }) else { return }
       let title =
         tag == 4
@@ -261,14 +261,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
           ? "隐藏所有贴图" : "显示所有贴图") : (tag == 12 && prefs.autoRepeat ? "重复截取并自动保存" : commandLabel(action.title))
       let conflict = prefs.failures.contains(action.title)
       add(
-        title + (conflict ? "（快捷键冲突）" : ""), action.icon, tag,
+        (label ?? title) + (conflict ? "（快捷键冲突）" : ""), symbol ?? action.icon, tag,
         conflict ? "" : prefs.keys[action.title] ?? (tag == 3 ? "⌘O" : ""))
     }
     menu.autoenablesItems = false
     if let video {
-      add(video.statusText, "record.circle", 66)
+      add(video.statusText, video.phase == .paused ? "pause.circle" : "record.circle", 66)
       menu.items.last?.isEnabled = false
-      if video.phase == .live {
+      if video.canStop {
+        command(71, label: video.pauseLabel, symbol: video.phase == .paused ? "play.circle" : "pause.circle")
+        menu.items.last?.isEnabled = video.canTogglePause
         command(62)
         add(video.showingTools ? "收起录屏工具栏" : "显示录屏工具栏", "pencil", 70)
       }
@@ -351,7 +353,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   }
   func canInvoke(_ tag: Int) -> Bool {
     guard NSApp.modalWindow == nil, selector == nil, !capturing else { return false }
-    if let video { return ((tag == 62 || tag == 70) && video.phase == .live) || (tag == 63 && video.canCancel) }
+    if let video {
+      return ((tag == 62 || tag == 70) && video.canStop) || (tag == 63 && video.canCancel)
+        || (tag == 71 && video.canTogglePause)
+    }
     if tag == 10 { return true }
     if scrolling != nil { return tag == 16 || tag == 17 }
     return delayTimer == nil || tag == 15
@@ -384,7 +389,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
   func invoke(_ i: Int) {
     guard NSApp.modalWindow == nil, selector == nil, !capturing else { return }
     if let video {
-      if i == 70 { video.toggleTools() }
+      if i == 71 { video.togglePause() }
+      else if i == 70 { video.toggleTools() }
       else if i == 62 { video.stop() }
       else if i == 63 { video.cancel() }
       return
@@ -426,7 +432,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
       RecordingPreferences.shared.refresh()
       if WindowBridge.shared.remote { WindowBridge.shared.post(.videoOptionsChanged) }
     case 60, 61: selectRecording(fullScreen: i == 61)
-    case 62: notice("当前没有正在录制的视频")
+    case 62, 71: notice("当前没有正在录制的视频")
     case 0: capture()
     case 18:
       settings(.about)

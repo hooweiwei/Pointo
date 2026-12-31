@@ -10,6 +10,7 @@ struct RecordingOptions: Codable, Equatable {
   var microphone = false
   var device = ""
   var hideBorder: Bool?
+  var camera: CameraStyle?
   var preview = true
   var directory: URL?
   var automaticID = ""
@@ -92,6 +93,8 @@ struct RecordingSettings: View {
       Text("工具栏中的声音开关只影响本次录制。首次启用麦克风时，系统会请求使用权限。")
         .font(.callout).foregroundStyle(.secondary)
     }
+    CameraSettings(style: Binding(get: { options.camera ?? CameraStyle() },
+      set: { preferences.value.camera = $0 }))
     Section(header: SettingsGroupTitle("视频与快照")) {
       LabeledContent("保存位置") {
         Text(options.folder.path).lineLimit(1).truncationMode(.middle).help(options.folder.path)
@@ -111,7 +114,7 @@ struct RecordingSettings: View {
     Section(header: HStack {
       SettingsGroupTitle("录屏快捷指令")
       Spacer()
-      Button("刷新") { revision += 1 }.controlSize(.small)
+      Button("刷新") { revision += 1 }.buttonStyle(.bordered).controlSize(.regular).font(.body)
     }) {
       HStack {
         Text("保存视频后自动运行")
@@ -161,5 +164,40 @@ struct RecordingSettings: View {
       } catch { if !Task.isCancelled { message = error.localizedDescription } }
     }
     .onAppear { preferences.refresh() }
+  }
+}
+
+private struct CameraSettings: View {
+  @Binding var style: CameraStyle
+  @State private var devices: [AVCaptureDevice] = []
+  var body: some View {
+    Section(header: SettingsGroupTitle("摄像头")) {
+      Picker("摄像头设备", selection: $style.device) {
+        Text("系统默认").tag("")
+        ForEach(devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
+        if !style.device.isEmpty && !devices.contains(where: { $0.uniqueID == style.device }) {
+          Text("设备未连接").tag(style.device)
+        }
+      }
+      Picker("头像形状", selection: $style.square) {
+        Text("圆形").tag(false)
+        Text("圆角矩形").tag(true)
+      }
+      Picker("默认大小", selection: $style.size) {
+        Text("小").tag(120)
+        Text("中").tag(180)
+        Text("大").tag(240)
+      }
+      Toggle("镜像画面", isOn: $style.mirror)
+      Text("仅框选和全屏录制支持画中画。每次录制需手动开启摄像头，麦克风单独控制。")
+        .font(.callout).foregroundStyle(.secondary)
+    }
+    .onAppear { if !testing { devices = CameraStyle.devices() } }
+    .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
+      devices = CameraStyle.devices()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in
+      devices = CameraStyle.devices()
+    }
   }
 }

@@ -66,7 +66,7 @@ enum Page: String, CaseIterable {
     case .general: return "外观、启动与菜单栏、权限和标注"
     case .keys: return "全局操作、标注工具与操作速查"
     case .screenshot: return "图片保存、识别与翻译和快捷指令"
-    case .recording: return "画面、声音、视频保存和快捷指令"
+    case .recording: return "画面、声音、摄像头和快捷指令"
     case .about: return "版本、软件更新与应用信息"
     }
   }
@@ -498,7 +498,7 @@ final class SettingsNavigation: ObservableObject {
   var groups: [String] {
     switch page {
     case .screenshot: return ["图片保存", "重复截图", "文件命名", "自动关闭标注窗口", "编辑恢复", "识别与翻译", "截图快捷指令"]
-    case .recording: return ["录制画面", "声音", "视频与快照", "录屏快捷指令"]
+    case .recording: return ["录制画面", "声音", "摄像头", "视频与快照", "录屏快捷指令"]
     default: return []
     }
   }

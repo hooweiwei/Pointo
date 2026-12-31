@@ -1552,6 +1552,8 @@ func runChecks() {
     check(portrait.height == 3840 && portrait.width <= 2160, "portrait 4K")
     check((try? RecordingSource.pixels(CGSize(width: 5, height: 99), scale: 1, quality: 1080)) == nil,
       "reject undersized video selection")
+    check(globalActions.contains { $0.tag == 71 && $0.title == "暂停或继续录屏" },
+      "pause and resume share a configurable shortcut")
     check(RecordingSession.duration(3691) == "1:01:31", "recording clock")
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -1588,6 +1590,9 @@ func runChecks() {
       check(RecordingSession.acceptsSnapshotKey(space,phase:.ready,typing:false)
         && RecordingSession.acceptsSnapshotKey(space,phase:.live,typing:false)
         && !RecordingSession.acceptsSnapshotKey(space,phase:.live,typing:true)
+        && !RecordingSession.acceptsSnapshotKey(space,phase:.paused,typing:false)
+        && !RecordingSession.acceptsSnapshotKey(space,phase:.pausing,typing:false)
+        && !RecordingSession.acceptsSnapshotKey(space,phase:.resuming,typing:false)
         && !RecordingSession.acceptsSnapshotKey(space,phase:.countdown,typing:false), "snapshot space key scope")
       let before = panel.frame
       video.move(dx: 110, dy: -100)
@@ -1639,6 +1644,45 @@ func runChecks() {
       check(live.frame.width == width && preview.statusText == "1:01:31", "timer width stable after one hour")
       capture(live.contentView!, "record-hour")
     } else { check(false, "missing live toolbar") }
+    if let canvas = NSApp.windows.compactMap({ $0.contentView as? RecordingCanvas })
+      .first(where: { $0.session === preview }) {
+      let camera = preview.camera
+      check(!camera.enabled && camera.controls == nil, "camera opt-in only")
+      var style = CameraStyle()
+      let legacy = try JSONEncoder().encode(RecordingOptions())
+      let decoded = try JSONDecoder().decode(RecordingOptions.self, from: legacy)
+      check(decoded.camera == nil && decoded.delay == 3, "legacy recording preferences")
+      style.device = "offline fixture"
+      var prefs = decoded
+      prefs.camera = style
+      let roundTrip = try JSONDecoder().decode(RecordingOptions.self, from: JSONEncoder().encode(prefs))
+      check(roundTrip.camera == style, "camera settings persist")
+      camera.preview(in: canvas, style: style)
+      pump()
+      guard let controls = camera.controls else { check(false, "missing camera controls"); return }
+      check(camera.enabled && controls !== canvas.window && controls.isVisible, "camera controls outside recorded canvas")
+      check(canvas.cameraRect == CGRect(x: 424, y: 104, width: 180, height: 180), "camera default bottom right")
+      canvas.hint = "⌘⇧S"
+      check(!canvas.hintArea.intersects(canvas.cameraRect), "shortcut avoids camera")
+      camera.drag(to: CGPoint(x: -4000, y: 4000), snap: true)
+      check(canvas.cameraRect.origin == CGPoint(x: 16, y: 16), "camera clamped to top left")
+      camera.change(0)
+      camera.change(1)
+      camera.change(2)
+      check(canvas.cameraRect.width == 240 && canvas.bounds.contains(canvas.cameraRect), "camera resize")
+      camera.suspend()
+      check(canvas.cameraRect.isNull && !controls.isVisible, "pause removes camera")
+      var resumed = false
+      camera.resume { resumed = true }
+      check(resumed && camera.enabled && canvas.cameraRect.minX == 16, "resume retains position")
+      camera.close()
+      check(canvas.cameraRect.isNull && camera.controls == nil && !camera.enabled, "camera detached")
+      for size in CameraStyle.sizes {
+        style.size = size
+        let tiny = CGRect(x: 0, y: 0, width: 32, height: 55)
+        check(tiny.contains(style.rect(in: tiny, anchor: CGPoint(x: 1, y: 1))), "small camera region")
+      }
+    } else { check(false, "missing camera test canvas") }
     preview.dismissPreview()
     controller.menuNeedsUpdate(menu)
   } catch { check(false, "recording tests: \(error)") }

@@ -3,6 +3,11 @@ import SwiftUI
 
 struct RecordingControls: View {
   @ObservedObject var session: RecordingSession
+  @ObservedObject var camera: RecordingCamera
+  init(session: RecordingSession) {
+    self.session = session
+    self.camera = session.camera
+  }
 
   // Pixso masters share a 1.25 pt stroke at 20 pt.
   private func glyph(_ name: String) -> Image {
@@ -24,7 +29,12 @@ struct RecordingControls: View {
   private func option(
     _ title: String, _ name: String, enabled: Bool, action: @escaping () -> Void
   ) -> some View {
-    icon(title, glyph(name), action: action)
+    option(title, glyph(name), enabled: enabled, action: action)
+  }
+  private func option(
+    _ title: String, _ image: Image, enabled: Bool, action: @escaping () -> Void
+  ) -> some View {
+    icon(title, image, action: action)
       .overlay(alignment: .topTrailing) {
         if enabled {
           Circle().fill(Color.green).frame(width: 5, height: 5)
@@ -50,53 +60,61 @@ struct RecordingControls: View {
   @State private var delayOpen = false
   var body: some View {
     toolbarRow(shadow: false) {
-      if session.phase == .ready || session.phase == .live {
+      let recording = session.phase != .ready
+      let locked = recording && session.phase != .live
+      if !recording || session.canStop || session.phase == .pausing || session.phase == .resuming {
         ToolbarGrip(position: session.toolbarPosition) { [weak session] in session?.layout() }
           .frame(width: 16, height: 32)
-        if session.phase == .ready && session.canAnnotate {
-          icon("移动选区，拖动边缘调整大小", Image(nsImage: MainGlyph.select.image), active: true) {
-            session.tool = nil
-          }
-          toolbarDivider
-          ForEach(RecordingLayout.ratios.indices, id: \.self) { i in
-            let ratio = RecordingLayout.ratios[i]
-            let name = "\(ratio.0):\(ratio.1)"
-            Button { session.proportion(ratio) } label: {
-              HStack(spacing: 2) {
-                glyph("\(ratio.0)-\(ratio.1)").resizable().frame(width: 20, height: 20)
-                Text(name)
-              }
+        Group {
+          if session.phase == .ready && session.canAnnotate {
+            icon("移动选区，拖动边缘调整大小", Image(nsImage: MainGlyph.select.image), active: true) {
+              session.tool = nil
             }
-              .accessibilityLabel(name)
-              .font(.system(size: 12, weight: .medium)).buttonStyle(
-                ToolbarButtonStyle(active: session.ratioName == name, width: 56)
-              )
-              .help("以左上角为锚点调整为 " + name)
+            toolbarDivider
+            ForEach(RecordingLayout.ratios.indices, id: \.self) { i in
+              let ratio = RecordingLayout.ratios[i]
+              let name = "\(ratio.0):\(ratio.1)"
+              Button { session.proportion(ratio) } label: {
+                HStack(spacing: 2) {
+                  glyph("\(ratio.0)-\(ratio.1)").resizable().frame(width: 20, height: 20)
+                  Text(name)
+                }
+              }
+                .accessibilityLabel(name)
+                .font(.system(size: 12, weight: .medium)).buttonStyle(
+                  ToolbarButtonStyle(active: session.ratioName == name, width: 56)
+                )
+                .help("以左上角为锚点调整为 " + name)
+            }
+            toolbarDivider
+          } else if recording && session.canAnnotate {
+            drawing(.pen, MainGlyph.pen.image)
+            drawing(.line, SecondaryGlyph.masterLine.image)
+            drawing(.arrow, SecondaryGlyph.masterArrow.image)
+            drawing(.rect, SecondaryGlyph.rectangle.image)
+            drawing(.oval, SecondaryGlyph.oval.image)
+            drawing(.text, MainGlyph.text.image)
+            toolbarDivider
+            icon("撤销", Image(nsImage: MainGlyph.undo.image)) {
+              session.undoMark()
+            }.disabled(!session.hasMarks)
+            icon("清空标注", Image(nsImage: MainGlyph.eraser.image)) { session.clearMarks() }
+              .disabled(!session.hasMarks)
+            toolbarDivider
           }
+          option("录制麦克风", session.options.microphone ? "mic" : "mic-off", \.microphone)
+          option(session.canAnnotate ? (camera.starting ? "取消开启摄像头" : "摄像头画中画") : "仅框选和全屏录制支持摄像头",
+            Image(systemName: camera.enabled || camera.starting ? "video" : "video.slash"),
+            enabled: camera.enabled || camera.starting) { session.toggleCamera() }
+            .disabled(!session.canAnnotate)
+          option("录制系统声音", session.options.audio ? "sound" : "sound-off", \.audio)
+          option("录制鼠标点击", "click", \.clicks)
+          option("显示快捷键（⌘ 或 ⌃ 组合键）", "keys", enabled: session.shortcuts) {
+            session.toggleKeys()
+          }.disabled(!session.canAnnotate)
           toolbarDivider
-        } else if session.phase == .live && session.canAnnotate {
-          drawing(.pen, MainGlyph.pen.image)
-          drawing(.line, SecondaryGlyph.masterLine.image)
-          drawing(.arrow, SecondaryGlyph.masterArrow.image)
-          drawing(.rect, SecondaryGlyph.rectangle.image)
-          drawing(.oval, SecondaryGlyph.oval.image)
-          drawing(.text, MainGlyph.text.image)
-          toolbarDivider
-          icon("撤销", Image(nsImage: MainGlyph.undo.image)) {
-            session.undoMark()
-          }.disabled(!session.hasMarks)
-          icon("清空标注", Image(nsImage: MainGlyph.eraser.image)) { session.clearMarks() }
-            .disabled(!session.hasMarks)
-          toolbarDivider
-        }
-        option("录制麦克风", session.options.microphone ? "mic" : "mic-off", \.microphone)
-        option("录制系统声音", session.options.audio ? "sound" : "sound-off", \.audio)
-        option("录制鼠标点击", "click", \.clicks)
-        option("显示快捷键（⌘ 或 ⌃ 组合键）", "keys", enabled: session.shortcuts) {
-          session.toggleKeys()
-        }.disabled(!session.canAnnotate)
-        toolbarDivider
-        icon("快照并保存到录屏文件夹  空格", glyph("camera")) { session.snapshot() }
+          icon("快照并保存到录屏文件夹  空格", glyph("camera")) { session.snapshot() }
+        }.disabled(locked)
         if session.phase == .ready {
           Button {
             delayOpen.toggle()
@@ -124,20 +142,32 @@ struct RecordingControls: View {
               Circle().fill(.red).frame(width: 12, height: 12)
               Text("开始录制").fontWeight(.medium)
             }
-          }.buttonStyle(ToolbarButtonStyle(active: false, width: 96)).help(session.mode)
+          }.buttonStyle(ToolbarButtonStyle(active: false, width: 96)).help(session.mode).disabled(camera.starting)
           icon("取消录制", glyph("close")) { session.cancel() }
         } else {
+          Button { session.togglePause() } label: {
+            if session.phase == .pausing || session.phase == .resuming {
+              ProgressView().controlSize(.small)
+            } else {
+              Image(systemName: session.phase == .paused ? "play.fill" : "pause.fill")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(session.phase == .paused ? Color.orange : Color.primary)
+            }
+          }.buttonStyle(ToolbarButtonStyle(active: false))
+            .accessibilityLabel(session.pauseLabel).help(session.pauseLabel)
+            .disabled(!session.canTogglePause)
           Button {
             session.stop()
           } label: {
             HStack(spacing: 6) {
               RoundedRectangle(cornerRadius: 3).fill(.red).frame(width: 14, height: 14)
-              Text(session.statusText).font(.system(size: 13, weight: .medium).monospacedDigit())
+              Text(session.timeText).font(.system(size: 13, weight: .medium).monospacedDigit())
             }
           }.buttonStyle(ToolbarButtonStyle(active: false, width: 94)).help("结束录制并保存")
             .accessibilityLabel(
               "结束录制并保存")
-          icon("收起录屏工具栏，继续录制", glyph("close")) { session.toggleTools() }
+            .disabled(!session.canStop)
+          icon("收起录屏工具栏", glyph("close")) { session.toggleTools() }.disabled(!session.canStop)
         }
       } else {
         Text(session.statusText).font(.headline.monospacedDigit()).padding(.horizontal, 12)

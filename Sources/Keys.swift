@@ -14,6 +14,7 @@ let globalActions = [
   (title: "返回当前标注窗口", icon: "pencil", tag: 5),
   (title: "框选或窗口录屏", icon: "record.circle", tag: 60),
   (title: "全屏录屏", icon: "display", tag: 61),
+  (title: "暂停或继续录屏", icon: "pause.circle", tag: 71),
   (title: "停止录屏并保存", icon: "stop.circle", tag: 62),
 ]
 // Titles stored in existing keyboard preferences remain stable across menu copy changes.

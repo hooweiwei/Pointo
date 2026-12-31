@@ -1,9 +1,27 @@
 import AVFoundation
 
+protocol RecordingSegment: AnyObject {
+  var started: () -> Void { get set }
+  var completed: (Error?) -> Void { get set }
+  @MainActor func start(_ source: RecordingSource, options: RecordingOptions, file: URL) async throws
+  @MainActor func stop()
+}
+
+extension RecordingEngine: RecordingSegment {}
+
 // SCRecordingOutput ends when its stream is reconfigured. Finish each file before
 // starting a new stream and publish only after all segments have been joined.
 final class RecordingChain {
-  private var engine = RecordingEngine()
+  private let makeSegment: () -> RecordingSegment
+  private var engine: RecordingSegment?
+  private enum State { case active, pausing, paused, resuming }
+  private var state = State.active
+  var paused: () -> Void = {}
+  var resumed: () -> Void = {}
+
+  init(makeSegment: @escaping () -> RecordingSegment = { RecordingEngine() }) {
+    self.makeSegment = makeSegment
+  }
   private var source: RecordingSource?
   private var files = [URL]()
   private var pending: RecordingOptions?
@@ -19,10 +37,14 @@ final class RecordingChain {
   {
     self.source = source
     files.append(file)
-    engine = RecordingEngine()
+    let engine = makeSegment()
+    self.engine = engine
     engine.started = { [weak self] in
       guard let self else { return }
-      if files.count == 1 {
+      if state == .resuming {
+        state = .active
+        resumed()
+      } else if files.count == 1 {
         started()
       } else {
         change?.resume()
@@ -36,7 +58,7 @@ final class RecordingChain {
   }
 
   @MainActor func update(_ options: RecordingOptions) async throws {
-    guard !stopping, !ended, change == nil else { throw Failure("正在结束录制") }
+    guard !stopping, !ended, state == .active, change == nil, let engine else { throw Failure("正在结束录制") }
     try await withCheckedThrowingContinuation { continuation in
       change = continuation
       pending = options
@@ -44,22 +66,51 @@ final class RecordingChain {
     }
   }
 
-  @MainActor func stop(discard: Bool) {
-    guard !ended else { return }
+  @MainActor func pause() {
+    guard state == .active, change == nil, !stopping, !ended, let engine else { return }
+    state = .pausing
+    engine.stop()
+  }
+
+  @MainActor private func nextSegment(_ options: RecordingOptions) async throws {
+    guard let first = files.first, let source else { throw Failure("找不到原录屏会话") }
+    let next = first.deletingLastPathComponent().appendingPathComponent(
+      "Pointo-part-\(UUID().uuidString).mp4")
+    try await start(source, options: options, file: next)
+  }
+
+  @MainActor func resume(_ options: RecordingOptions) async {
+    guard state == .paused, !stopping, !ended else { return }
+    state = .resuming
+    do { try await nextSegment(options) }
+    catch { await segmentEnded(error) }
+  }
+
+  @MainActor func stop(discard: Bool) async {
+    guard !ended, !stopping else { return }
     stopping = true
     self.discard = discard
-    engine.stop()
+    if state == .paused {
+      await segmentEnded(nil)
+    } else {
+      engine?.stop()
+    }
   }
 
   @MainActor private func segmentEnded(_ error: Error?) async {
     guard !ended, let first = files.first else { return }
     do {
       if let error { throw error }
-      if let pending, !stopping, let source {
+      engine = nil
+      // Wait for the native output to finish before signalling that capture is off.
+      if state == .pausing, !stopping {
+        state = .paused
+        paused()
+        return
+      }
+      if let pending, !stopping {
         self.pending = nil
-        let next = first.deletingLastPathComponent().appendingPathComponent(
-          "Pointo-part-\(UUID().uuidString).mp4")
-        try await start(source, options: pending, file: next)
+        try await nextSegment(pending)
         return
       }
       ended = true

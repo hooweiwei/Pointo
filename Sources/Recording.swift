@@ -45,14 +45,14 @@ extension AppController {
 }
 
 final class RecordingSession: ObservableObject {
-  enum Phase { case ready, authorizing, countdown, starting, live, saving, ended }
+  enum Phase { case ready, authorizing, countdown, starting, live, pausing, paused, resuming, saving, ended }
   @Published private(set) var phase = Phase.ready
   @Published var options = RecordingOptions.load()
   @Published private var seconds = 0
   private var target: CaptureTarget
   private let screen: NSScreen
   private let id: CGDirectDisplayID
-  private let engine = RecordingChain()
+  private let engine: RecordingChain
   private let panel = ToolPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: false)
@@ -62,7 +62,15 @@ final class RecordingSession: ObservableObject {
   private var discard = false
   private var file: URL?
   private var startedAt: TimeInterval?
-  var canCancel: Bool { [.ready, .authorizing, .countdown, .live].contains(phase) }
+  private var elapsedBeforePause: TimeInterval = 0
+  var canStop: Bool { phase == .live || phase == .paused }
+  var canTogglePause: Bool { canStop && !updating }
+  var pauseLabel: String {
+    if phase == .resuming || phase == .pausing { return statusText }
+    return phase == .paused ? "继续录制" : "暂停录制"
+  }
+  var timeText: String { Self.duration(seconds) }
+  var canCancel: Bool { canStop || [.ready, .authorizing, .countdown].contains(phase) }
   var mode: String {
     switch target {
     case .window: return "窗口录屏"
@@ -82,13 +90,18 @@ final class RecordingSession: ObservableObject {
     case .authorizing: return "正在检查麦克风权限…"
     case .countdown: return seconds > 0 ? "\(seconds) 秒后开始录制" : "正在准备录制…"
     case .starting: return "正在准备录制…"
-    case .live: return Self.duration(seconds)
+    case .live: return timeText
+    case .pausing: return "正在暂停…"
+    case .paused: return "已暂停 · " + timeText
+    case .resuming: return "正在继续录制…"
     case .saving: return discard ? "正在取消…" : "正在保存…"
     case .ended: return "录制已结束"
     }
   }
 
-  init(target: CaptureTarget, screen: NSScreen, id: CGDirectDisplayID) {
+  init(target: CaptureTarget, screen: NSScreen, id: CGDirectDisplayID,
+       engine: RecordingChain = RecordingChain()) {
+    self.engine = engine
     self.target = target
     self.screen = screen
     self.id = id
@@ -96,6 +109,11 @@ final class RecordingSession: ObservableObject {
 
   private var ink: NSPanel?
   private let canvas = RecordingCanvas()
+  let camera = RecordingCamera()
+  func toggleCamera() {
+    guard canAnnotate, phase == .live || phase == .ready else { return }
+    camera.toggle(in: canvas, defaults: options.camera ?? CameraStyle())
+  }
   private let border = RecordingBorder()
   private var follow: Timer?
   private var frame = CGRect.zero
@@ -122,7 +140,7 @@ final class RecordingSession: ObservableObject {
   @Published var tool: Tool? { didSet { updateInput() } }
   var canAnnotate: Bool { ink != nil }
   var showingTools: Bool { panel.isVisible }
-  var requiresStatus: Bool { phase == .live || phase == .saving }
+  var requiresStatus: Bool { canStop || [.pausing, .resuming, .saving].contains(phase) }
   var movable: Bool { canAnnotate && frame.size != screen.frame.size && phase == .ready }
 
   private let dimensions = NSTextField(labelWithString: "")
@@ -261,10 +279,11 @@ final class RecordingSession: ObservableObject {
   }
 
   func snapshot() {
+    guard phase == .ready || phase == .live else { return }
     let selection = target
     let folder = options.folder
     let create = options.directory == nil
-    let windows = [panel, outline].compactMap { $0 } + badges
+    let windows = [panel, outline, camera.controls].compactMap { $0 } + badges
     let layer = ink.flatMap { CGWindowID(exactly: $0.windowNumber) }
     Task { @MainActor in
       do {
@@ -428,6 +447,7 @@ final class RecordingSession: ObservableObject {
 
   func layout() {
     ink?.setFrame(frame, display: true)
+    camera.layout()
     outline?.setFrame(frame.insetBy(dx: -7, dy: -7), display: true)
     ink?.invalidateCursorRects(for: canvas)
     let display =
@@ -464,7 +484,7 @@ final class RecordingSession: ObservableObject {
   }
 
   func toggleTools() {
-    guard phase == .live else { return }
+    guard canStop else { return }
     tool = nil
     if panel.isVisible {
       panel.orderOut(nil)
@@ -475,7 +495,7 @@ final class RecordingSession: ObservableObject {
   }
 
   func begin() {
-    guard phase == .ready else { return }
+    guard phase == .ready, !camera.starting else { return }
     removeBadges()
     phase = options.microphone ? .authorizing : .countdown
     tool = nil
@@ -506,7 +526,7 @@ final class RecordingSession: ObservableObject {
           layout()
         }
         let source = try await RecordingSource.resolve(
-          target, screen: screen, displayID: id, panels: [panel, outline].compactMap { $0 },
+          target, screen: screen, displayID: id, panels: [panel, outline, camera.controls].compactMap { $0 },
           ink: ink.flatMap { CGWindowID(exactly: $0.windowNumber) })
         try Task.checkCancellation()
         let url = try Self.destination(in: options.folder, create: options.directory == nil)
@@ -525,6 +545,8 @@ final class RecordingSession: ObservableObject {
     panel.orderOut(nil)
     file = url
     engine.started = { [weak self] in self?.didStart() }
+    engine.paused = { [weak self] in self?.didPause() }
+    engine.resumed = { [weak self] in self?.didResume() }
     engine.completed = { [weak self] error in self?.finish(error) }
     try await engine.start(source, options: options, file: url)
   }
@@ -580,6 +602,56 @@ final class RecordingSession: ObservableObject {
     controller.status?.button?.imagePosition = .imageLeading
     controller.status?.button?.toolTip = canAnnotate ? "Pointo · 停止录屏或标注" : "Pointo · 停止录屏"
     seconds = 0
+    startClock()
+  }
+
+  func togglePause() {
+    guard canTogglePause else { return }
+    if phase == .live {
+      phase = .pausing
+      camera.suspend()
+      if let startedAt { elapsedBeforePause += ProcessInfo.processInfo.systemUptime - startedAt }
+      startedAt = nil
+      timer?.invalidate()
+      timer = nil
+      seconds = Int(elapsedBeforePause)
+      tool = nil
+      updateKeys()
+      controller.status?.button?.title = " 正在暂停…"
+      Task { @MainActor in engine.pause() }
+    } else {
+      phase = .resuming
+      controller.status?.button?.title = " 正在继续…"
+      camera.resume { [weak self] in
+        guard let self, self.phase == .resuming else { return }
+        Task { @MainActor in await self.engine.resume(self.options) }
+      }
+    }
+  }
+
+  private func didPause() {
+    guard phase == .pausing else { return }
+    phase = .paused
+    border.paused = true
+    controller.status?.button?.toolTip = "Pointo · 已暂停，可继续录制或保存"
+    let title = NSMutableAttributedString(string: " Ⅱ ", attributes: [
+      .foregroundColor: NSColor.systemOrange, .font: NSFont.boldSystemFont(ofSize: 13)])
+    title.append(NSAttributedString(string: timeText, attributes: [
+      .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
+      .foregroundColor: NSColor.labelColor]))
+    controller.status?.button?.attributedTitle = title
+  }
+
+  private func didResume() {
+    guard phase == .resuming else { return }
+    phase = .live
+    border.paused = false
+    controller.status?.button?.toolTip = canAnnotate ? "Pointo · 停止录屏或标注" : "Pointo · 停止录屏"
+    updateKeys()
+    startClock()
+  }
+
+  private func startClock() {
     startedAt = ProcessInfo.processInfo.systemUptime
     tick()
     let clock = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
@@ -588,8 +660,8 @@ final class RecordingSession: ObservableObject {
   }
 
   private func tick() {
-    guard let startedAt else { return }
-    let elapsed = Int(ProcessInfo.processInfo.systemUptime - startedAt)
+    guard phase == .live, let startedAt else { return }
+    let elapsed = Int(elapsedBeforePause + (ProcessInfo.processInfo.systemUptime - startedAt))
     if elapsed == seconds && controller.status?.button?.title == " ● " + statusText { return }
     seconds = elapsed
     let title = NSMutableAttributedString(
@@ -608,21 +680,22 @@ final class RecordingSession: ObservableObject {
   }
 
   func stop() {
-    guard phase == .live else { return }
+    guard canStop else { return }
     phase = .saving
+    camera.close()
     updateKeys()
     tool = nil
     panel.orderOut(nil)
     timer?.invalidate()
     controller.status?.button?.title = " 保存中"
-    Task { @MainActor in engine.stop(discard: discard) }
+    Task { @MainActor in await engine.stop(discard: discard) }
   }
 
   func cancel() {
     guard canCancel else { return }
-    if phase == .live {
-      guard pointoAlert("取消录制？", "停止录制并将本次视频移到废纸篓。", ["取消录制", "继续录制"]) == 0,
-        phase == .live
+    if canStop {
+      guard pointoAlert("取消录制？", "停止录制并将本次视频移到废纸篓。", ["取消录制", phase == .paused ? "保持暂停" : "继续录制"]) == 0,
+        canStop
       else { return }
       discard = true
       stop()
@@ -636,6 +709,7 @@ final class RecordingSession: ObservableObject {
   private func finish(_ error: Error?) {
     guard phase != .ended else { return }
     phase = .ended
+    camera.close()
     if let keyMonitor {
       NSEvent.removeMonitor(keyMonitor)
       self.keyMonitor = nil
