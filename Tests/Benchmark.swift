@@ -29,6 +29,38 @@ func runChecks() {
   }
   pump(1)
   report("cold")
+  if mode == "document" {
+    let source = CGContext(data: nil, width: 1362, height: 5261, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    source.setFillColor(NSColor.white.cgColor)
+    source.fill(CGRect(x: 0, y: 0, width: source.width, height: source.height))
+    let editor = Editor(source.makeImage()!)
+    editor.show()
+    editor.choose(.arrow)
+    editor.fitWidth()
+    pump(0.3)
+    func measure(_ name: String, _ count: Int, _ work: (Int) -> Void) {
+      let start = ProcessInfo.processInfo.systemUptime
+      for i in 0..<count { autoreleasepool { work(i) } }
+      let elapsed = ProcessInfo.processInfo.systemUptime - start
+      print(name, count, String(format: "%.3f ms total", elapsed * 1000))
+    }
+    report("open")
+    measure("layout", 300) { _ in editor.layout() }
+    measure("scroll", 1000) { i in editor.moveView(CGPoint(x: 0, y: -CGFloat(i))) }
+    measure("edge", 1000) { _ in editor.moveView(CGPoint(x: 0, y: -100000)) }
+    measure("zoom", 12) { i in
+      if i.isMultiple(of: 2) { editor.setZoom(1) } else { editor.fitWidth() }
+      editor.layout()
+    }
+    pump(0.4)
+    report("active")
+    editor.close(restoreFocus: false)
+    pump(0.5)
+    report("closed")
+    return
+  }
   if mode == "recording" {
     // Exercise the real overlay without starting capture, sound or global monitors.
     let rect = CGRect(x: 0, y: 0, width: 1920, height: 1080)

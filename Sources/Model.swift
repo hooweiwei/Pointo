@@ -465,22 +465,36 @@ final class Renderer {
       }
       blurBytes = patches.reduce(0) { $0 + $1.cost }
     }
-    draw(image, in: bounds)
-    for m in marks where m.tool == .blur || m.tool == .mosaic {
-      let rect = m.box.integral.intersection(bounds)
-      guard !rect.isEmpty, rect.intersects(cg.boundingBoxOfClipPath) else { continue }
-      NSGraphicsContext.saveGraphicsState()
-      NSBezierPath(rect: m.box).addClip()
-      if let blur = maskImage(rect, tool: m.tool, strength: m.style.strength) {
-        cg.setBlendMode(.copy)
-        if m.tool == .mosaic { cg.interpolationQuality = .none }
-        draw(blur, in: rect)
-      } else {
-        NSColor.black.setFill()
-        m.box.fill()
+    func drawMaskedBase() {
+      draw(image, in: bounds)
+      for m in marks where m.tool == .blur || m.tool == .mosaic {
+        let rect = m.box.integral.intersection(bounds)
+        guard !rect.isEmpty, rect.intersects(cg.boundingBoxOfClipPath) else { continue }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: m.box).addClip()
+        if let blur = maskImage(rect, tool: m.tool, strength: m.style.strength) {
+          cg.setBlendMode(.copy)
+          if m.tool == .mosaic { cg.interpolationQuality = .none }
+          draw(blur, in: rect)
+        } else {
+          NSColor.black.setFill()
+          m.box.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
       }
-      NSGraphicsContext.restoreGraphicsState()
     }
+    func drawRedactions() {
+      // Always cover the entire pixel, even at fractional drag coordinates.
+      for m in marks where m.tool == .redact {
+        cg.saveGState()
+        cg.setBlendMode(.copy)
+        cg.setShouldAntialias(false)
+        cg.setFillColor(RGB(m.style.color).color.cgColor)
+        cg.fill(m.box.integral)
+        cg.restoreGState()
+      }
+    }
+    drawMaskedBase()
     for m in marks
     where m.tool == .lens && !m.box.isEmpty && m.box.intersects(cg.boundingBoxOfClipPath) {
       let path = NSBezierPath(ovalIn: m.box)
@@ -491,22 +505,15 @@ final class Renderer {
       cg.scaleBy(x: factor, y: factor)
       cg.translateBy(x: -m.box.midX, y: -m.box.midY)
       // Magnify the masked base only. Never sample through a privacy cover.
-      paint(marks.filter { $0.tool.isMask })
+      drawMaskedBase()
+      drawRedactions()
       cg.restoreGState()
       RGB(m.style.color).color.setStroke()
       path.lineWidth = m.style.width
       path.stroke()
     }
     for m in marks where !m.tool.isMask && m.tool != .lens { m.draw(in: canvas ?? bounds) }
-    // Always cover the entire pixel, even at fractional drag coordinates.
-    for m in marks where m.tool == .redact {
-      cg.saveGState()
-      cg.setBlendMode(.copy)
-      cg.setShouldAntialias(false)
-      cg.setFillColor(RGB(m.style.color).color.cgColor)
-      cg.fill(m.box.integral)
-      cg.restoreGState()
-    }
+    drawRedactions()
   }
   func output(_ marks: [Mark]) -> CGImage? {
     if marks.isEmpty { return image }

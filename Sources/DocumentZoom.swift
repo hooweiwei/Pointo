@@ -35,19 +35,16 @@ private struct DocumentZoomBar: View {
 extension Editor {
   // Imported documents have no recapture actions, so share their accessory panel.
   func layoutDocumentZoom(image: CGRect, badge: CGRect, visible: CGRect) {
-    guard zoom > 1, zoomAnimation == nil else {
+    guard zoom > 1, !isZooming else {
       if switches.parent != nil { window.removeChildWindow(switches) }
-      switches.orderOut(nil)
+      if switches.isVisible { switches.orderOut(nil) }
       return
     }
     if !(switches.contentView is NSHostingView<DocumentZoomBar>) {
-      switches.contentView = NSHostingView(rootView: DocumentZoomBar(editor: self))
+      let host = NSHostingView(rootView: DocumentZoomBar(editor: self))
+      host.sizingOptions = [.intrinsicContentSize]
+      switches.contentView = host
     }
-    let size = switches.contentView!.fittingSize
-    let x = min(visible.maxX - size.width, max(badge.maxX + 8, image.maxX - size.width))
-    switches.setFrame(CGRect(x: x, y: badge.midY - size.height / 2,
-      width: size.width, height: size.height), display: true)
-    if switches.parent == nil { window.addChildWindow(switches, ordered: .above) }
-    if window.isVisible && !switches.isVisible { switches.orderFront(nil) }
+    placeAccessory(image: image, badge: badge, visible: visible)
   }
 }

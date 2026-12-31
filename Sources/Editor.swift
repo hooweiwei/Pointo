@@ -1,413 +1,11 @@
 import SwiftUI
-import Vision
 
 class KeyWindow: NSWindow {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
 }
 final class ToolPanel: NSPanel { override var canBecomeKey: Bool { true } }
-final class InlineText: NSTextView {
-  var finish: ((Bool) -> Void)?
-  var relayout: (() -> Void)?
-  var resize: ((CGFloat) -> Void)?
-  private var resizing = false
-  override func didChangeText() {
-    super.didChangeText()
-    relayout?()
-  }
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(
-      CGRect(x: bounds.maxX - 7, y: 0, width: 7, height: bounds.height), cursor: .resizeLeftRight)
-  }
-  override func draw(_ dirtyRect: NSRect) {
-    super.draw(dirtyRect)
-    ScreenshotOutline.color.setFill()
-    NSBezierPath(
-      roundedRect: CGRect(x: bounds.maxX - 4, y: bounds.midY - 6, width: 3, height: 12),
-      xRadius: 1.5, yRadius: 1.5
-    ).fill()
-  }
-  override func mouseDown(with event: NSEvent) {
-    resizing = convert(event.locationInWindow, from: nil).x >= bounds.maxX - 7
-    if !resizing { super.mouseDown(with: event) }
-  }
-  override func mouseDragged(with event: NSEvent) {
-    if resizing {
-      resize?(convert(event.locationInWindow, from: nil).x)
-    } else {
-      super.mouseDragged(with: event)
-    }
-  }
-  override func mouseUp(with event: NSEvent) {
-    if resizing { resizing = false } else { super.mouseUp(with: event) }
-  }
 
-  override func keyDown(with e: NSEvent) {
-    if !hasMarkedText() {
-      if e.keyCode == 53 {
-        finish?(false)
-        return
-      }
-      if [36, 76].contains(e.keyCode), !e.modifierFlags.contains(.shift) {
-        finish?(true)
-        return
-      }
-    }
-    super.keyDown(with: e)
-  }
-}
-// Keep the screenshot chrome in screen points and out of the image renderer.
-final class ScreenshotOutline: NSView {
-  static let margin: CGFloat = 6
-  static var color: NSColor { Preferences.shared.theme.color }
-  weak var owner: Editor?
-  override var isFlipped: Bool { true }
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  private var drag: (point: CGPoint, rect: CGRect, handle: Int, scale: CGFloat)?
-  var cropping: Bool { drag != nil }
-
-  var border: CGRect {
-    guard let o = owner else { return bounds }
-    return o.cropRect.applying(CGAffineTransform(scaleX: o.scale, y: o.scale))
-      .offsetBy(dx: Self.margin + o.pan.x, dy: Self.margin + o.pan.y).insetBy(dx: -1, dy: -1)
-  }
-  var nodes: [CGPoint] {
-    let r = border
-    return [r.minX, r.midX, r.maxX].flatMap { x in
-      [r.minY, r.midY, r.maxY].compactMap { y in
-        x == r.midX && y == r.midY ? nil : CGPoint(x: x, y: y)
-      }
-    }
-  }
-  private func handle(_ p: CGPoint) -> Int? {
-    if let i = nodes.firstIndex(where: { $0.distance(p) <= 5.5 }) { return i }
-    if border.insetBy(dx: -3, dy: -3).contains(p) && !border.insetBy(dx: 3, dy: 3).contains(p) {
-      return 8
-    }
-    return nil
-  }
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    let p = convert(point, from: superview)
-    // A fitted text box may end exactly on the crop edge. Give its active
-    // resize grips priority while editing; the remaining edge still crops.
-    if let o = owner, border.contains(p) {
-      let local = o.canvas.convert(point, from: superview)
-      if let field = o.typing, field.frame.contains(local), local.x >= field.frame.maxX - 7 {
-        return nil
-      }
-      if o.tool == .select, o.selected.count == 1, let i = o.selection,
-        o.sheet.marks.indices.contains(i), o.sheet.marks[i].tool == .text,
-        o.sheet.marks[i].handles.contains(where: { $0.distance(o.imagePoint(local)) <= 6 / o.scale }
-        )
-      {
-        return nil
-      }
-    }
-    return handle(p) != nil || !border.contains(p) ? self : nil
-  }
-  override func resetCursorRects() {
-    for (i, pt) in nodes.enumerated() {
-      let cursor: NSCursor =
-        [1, 6].contains(i) ? .resizeLeftRight : [3, 4].contains(i) ? .resizeUpDown : .crosshair
-      addCursorRect(CGRect(origin: pt, size: .zero).insetBy(dx: -5, dy: -5), cursor: cursor)
-    }
-  }
-  static func adjusted(_ rect: CGRect, handle: Int, dx: CGFloat, dy: CGFloat, within limit: CGRect)
-    -> CGRect
-  {
-    if handle == 8 {
-      return rect.offsetBy(
-        dx: max(limit.minX - rect.minX, min(dx, limit.maxX - rect.maxX)),
-        dy: max(limit.minY - rect.minY, min(dy, limit.maxY - rect.maxY)))
-    }
-    var left = rect.minX
-    var right = rect.maxX
-    var top = rect.minY
-    var bottom = rect.maxY
-    let w = min(4, limit.width)
-    let h = min(4, limit.height)
-    if handle <= 2 { left = max(limit.minX, min(left + dx, right - w)) }
-    if handle >= 5 { right = min(limit.maxX, max(right + dx, left + w)) }
-    if [0, 3, 5].contains(handle) { top = max(limit.minY, min(top + dy, bottom - h)) }
-    if [2, 4, 7].contains(handle) { bottom = min(limit.maxY, max(bottom + dy, top + h)) }
-    return CGRect(x: left, y: top, width: right - left, height: bottom - top)
-  }
-  override func mouseDown(with event: NSEvent) {
-    let p = convert(event.locationInWindow, from: nil)
-    guard let owner, let i = handle(p) else { return }
-    owner.finishZoom()
-    owner.finishText(true)
-    owner.endDrag()
-    owner.selection = nil
-    window?.makeFirstResponder(owner.canvas)
-    if event.clickCount == 2 {
-      owner.setCrop(owner.renderer.bounds)
-      return
-    }
-    drag = (owner.window.convertPoint(toScreen: event.locationInWindow), owner.cropRect, i, owner.scale)
-    owner.refresh()
-  }
-  override func mouseDragged(with event: NSEvent) {
-    guard let owner, let drag else { return }
-    // The window moves as its top and left edges grow. Measure in screen coordinates.
-    let p = owner.window.convertPoint(toScreen: event.locationInWindow)
-    let rect = owner.resizedCrop(
-      drag.rect, handle: drag.handle, dx: ((p.x - drag.point.x) / drag.scale).rounded(),
-      dy: ((drag.point.y - p.y) / drag.scale).rounded())
-    if rect != owner.cropRect {
-      owner.history.sheet.crop = rect == owner.renderer.bounds ? nil : rect
-      owner.fitCanvasExtent()
-      owner.canvas.needsDisplay = true
-      owner.updateDimensions()
-      needsDisplay = true
-    }
-  }
-  func finishCrop(cancel: Bool) {
-    guard let owner, let drag else { return }
-    self.drag = nil
-    let final = owner.cropRect
-    owner.history.sheet.crop = drag.rect == owner.renderer.bounds ? nil : drag.rect
-    if cancel || final == drag.rect {
-      owner.fitCanvasExtent()
-      owner.updateDimensions()
-      owner.refresh()
-      needsDisplay = true
-    } else {
-      owner.setCrop(final)
-    }
-  }
-  override func mouseUp(with event: NSEvent) { finishCrop(cancel: false) }
-  // A transparent bitmap the size of a Retina screen is expensive even when
-  // only eight grips are visible. Keep the chrome as simple composited shapes.
-  private let shade = CAShapeLayer()
-  private let frames = [CALayer(), CALayer()]
-  private let grips = (0..<8).map { _ in CALayer() }
-  override var wantsUpdateLayer: Bool { true }
-  override func updateLayer() {
-    guard let layer else { return }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    defer { CATransaction.commit() }
-    if shade.superlayer == nil {
-      layer.masksToBounds = true
-      shade.fillColor = NSColor.black.withAlphaComponent(0.55).cgColor
-      shade.fillRule = .evenOdd
-      layer.addSublayer(shade)
-      frames[0].borderWidth = 3.2
-      frames[1].borderWidth = 1
-      for frame in frames { layer.addSublayer(frame) }
-      for (i, grip) in grips.enumerated() {
-        let side = i == 1 || i == 6
-        let middle = side || i == 3 || i == 4
-        grip.bounds.size = CGSize(width: side ? 4 : 8, height: middle && !side ? 4 : 8)
-        grip.cornerRadius = middle ? 2 : 4
-        grip.backgroundColor = RGB(middle ? "#EAF2F7" : "#F7FAFC").color.cgColor
-        grip.borderWidth = 1
-        layer.addSublayer(grip)
-      }
-    }
-    let tint = Self.color
-    frames[0].borderColor = tint.withAlphaComponent(0.16).cgColor
-    frames[1].borderColor = tint.withAlphaComponent(0.94).cgColor
-    for grip in grips { grip.borderColor = tint.cgColor }
-    if owner?.sheet.crop != nil {
-      let image = bounds.insetBy(dx: Self.margin, dy: Self.margin)
-      let path = CGMutablePath()
-      path.addRoundedRect(in: image, cornerWidth: 8, cornerHeight: 8)
-      let crop = border.intersection(image)
-      if !crop.isEmpty { path.addRect(crop) }
-      shade.frame = bounds
-      shade.path = path
-    } else {
-      shade.path = nil
-    }
-    for frame in frames {
-      let offset = -frame.borderWidth / 2
-      frame.frame = border.insetBy(dx: offset, dy: offset)
-    }
-    for (grip, point) in zip(grips, nodes) { grip.position = point }
-  }
-
-}
-final class Canvas: NSView {
-  weak var owner: Editor?
-  override var isFlipped: Bool { true }
-  override var acceptsFirstResponder: Bool { true }
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override func draw(_ dirtyRect: NSRect) {
-    guard let o = owner, let ctx = NSGraphicsContext.current?.cgContext else { return }
-    ctx.saveGState()
-    let offscreen = NSGraphicsContext.current?.isDrawingToScreen != true
-    if offscreen { NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).addClip() }
-    ctx.saveGState()
-    ctx.translateBy(x: o.pan.x, y: o.pan.y)
-    ctx.scaleBy(x: o.scale, y: o.scale)
-    var marks = o.sheet.marks
-    if let editing = o.editingIndex, marks.indices.contains(editing) { marks.remove(at: editing) }
-    o.renderer.paintMargins(o.cropRect, fill: o.canvasFill, preview: true)
-    o.renderer.paint(marks, canvas: o.canvasExtent)
-    for i in o.selected where o.sheet.marks.indices.contains(i) {
-      let mark = o.sheet.marks[i]
-      let r = mark.selectionFrame(scale: o.scale)
-      ScreenshotOutline.color.setStroke()
-      let border = NSBezierPath(rect: r)
-      border.lineWidth = 1 / o.scale
-      border.setLineDash([4 / o.scale, 3 / o.scale], count: 2, phase: 0)
-      border.stroke()
-      for point in o.selected.count == 1 ? mark.handles : [] {
-        let p = NSBezierPath(
-          ovalIn: CGRect(origin: point, size: .zero).insetBy(dx: -4 / o.scale, dy: -4 / o.scale))
-        NSColor.white.setFill()
-        p.fill()
-        p.lineWidth = 1 / o.scale
-        p.stroke()
-      }
-    }
-    ctx.restoreGState()
-    if o.isDocument && !offscreen {
-      let height = o.canvasExtent.height * o.scale
-      if height > bounds.height + 1 {
-        let track = bounds.height - 16
-        let thumb = max(24, track * bounds.height / height)
-        let progress = -(o.pan.y + o.canvasExtent.minY * o.scale) / (height - bounds.height)
-        let rect = CGRect(x: bounds.maxX - 8, y: 8 + progress * (track - thumb), width: 5, height: thumb)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5)
-        NSColor.black.withAlphaComponent(0.45).setFill()
-        path.fill()
-        NSColor.white.withAlphaComponent(0.7).setStroke()
-        path.stroke()
-      }
-    }
-    if offscreen {
-      let highlight = NSBezierPath(
-        roundedRect: bounds.insetBy(dx: 0.3, dy: 0.3), xRadius: 7.7, yRadius: 7.7)
-      highlight.lineWidth = 0.6
-      NSColor.white.withAlphaComponent(0.06).setStroke()
-      highlight.stroke()
-    }
-    ctx.restoreGState()
-  }
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    trackingAreas.forEach(removeTrackingArea)
-    addTrackingArea(
-      NSTrackingArea(
-        rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseMoved, .mouseEnteredAndExited],
-        owner: self))
-  }
-  override func resetCursorRects() {
-    addCursorRect(
-      bounds, cursor: owner?.tool == .select ? .arrow : owner?.tool == .text ? .iBeam : .crosshair)
-  }
-  func point(_ e: NSEvent) -> CGPoint {
-    let p = convert(e.locationInWindow, from: nil)
-    guard let owner else { return .zero }
-    return owner.imagePoint(
-      CGPoint(x: max(0, min(bounds.width, p.x)), y: max(0, min(bounds.height, p.y))))
-  }
-  override func mouseMoved(with e: NSEvent) {
-    if owner?.tool == .picker { owner?.sample(point(e), lock: false) }
-  }
-  override func mouseExited(with e: NSEvent) { owner?.loupe?.orderOut(nil) }
-  var hand = false
-  // Defer the first mark until a drag is intentional. A click only changes the viewport.
-  private var overviewPress: (point: CGPoint, tool: Tool)?
-  private var windowGrip: CGPoint?
-  private var panStart: CGPoint?
-  override func keyUp(with e: NSEvent) {
-    if e.keyCode == 49 { hand = false } else { super.keyUp(with: e) }
-  }
-  override func resignFirstResponder() -> Bool {
-    hand = false
-    return super.resignFirstResponder()
-  }
-  override func magnify(with e: NSEvent) {
-    guard let owner else { return }
-    owner.setZoom(owner.zoom * (1 + e.magnification), at: convert(e.locationInWindow, from: nil))
-  }
-  override func scrollWheel(with e: NSEvent) {
-    guard let owner else { return }
-    owner.finishZoom()
-    if e.modifierFlags.contains(.command) {
-      owner.setZoom(
-        owner.zoom * exp(e.scrollingDeltaY * 0.015), at: convert(e.locationInWindow, from: nil))
-    } else if owner.zoom > 1 {
-      let unit: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 32
-      owner.moveView(owner.pan.offset(e.scrollingDeltaX * unit, e.scrollingDeltaY * unit))
-    }
-  }
-  override func menu(for event: NSEvent) -> NSMenu? { owner?.markMenu(at: point(event)) }
-  override func mouseDown(with e: NSEvent) {
-    overviewPress = nil
-    owner?.finishZoom()
-    windowGrip = nil
-    panStart = nil
-    if hand, let owner, owner.zoom > 1 {
-      panStart = convert(e.locationInWindow, from: nil).offset(-owner.pan.x, -owner.pan.y)
-      return
-    }
-    guard let owner else { return }
-    let additive = e.modifierFlags.contains(.shift)
-    if hand {
-      windowGrip = e.locationInWindow
-      return
-    }
-    let wasTyping = owner.typing != nil
-    let p = point(e)
-    if owner.isDocument, !wasTyping, !additive, !e.modifierFlags.contains(.option),
-      owner.tool != .picker, owner.before == nil {
-      if owner.tool == .select {
-        let hit = owner.sheet.topMark(at: p, tolerance: 6 / owner.scale)
-        if hit == nil, e.clickCount == 2 {
-          if owner.zoom > 1 { owner.showOverview() } else { owner.focusDocument(at: p) }
-          return
-        }
-        if hit != nil, owner.zoom == 1, e.clickCount == 1 {
-          overviewPress = (p, .select)
-        }
-      } else if owner.zoom == 1 {
-        overviewPress = (p, owner.tool)
-        return
-      }
-    }
-    owner.down(p, double: e.clickCount > 1, additive: additive,
-               copying: e.modifierFlags.contains(.option))
-    if owner.tool == .select, !wasTyping, !additive, owner.selection == nil, owner.typing == nil {
-      windowGrip = e.locationInWindow
-    }
-  }
-  override func mouseDragged(with e: NSEvent) {
-    if let windowGrip, let window {
-      let p = window.convertPoint(toScreen: e.locationInWindow)
-      window.setFrameOrigin(p.offset(-windowGrip.x, -windowGrip.y))
-      owner?.layout()
-      return
-    }
-    if let panStart {
-      owner?.moveView(convert(e.locationInWindow, from: nil).offset(-panStart.x, -panStart.y))
-      return
-    }
-    if let press = overviewPress, let owner {
-      guard point(e).distance(press.point) * owner.scale >= 3 else { return }
-      overviewPress = nil
-      guard owner.tool == press.tool else { return }
-      if press.tool != .select { owner.down(press.point, double: false) }
-    }
-    owner?.drag(point(e), shift: e.modifierFlags.contains(.shift))
-  }
-  override func mouseUp(with e: NSEvent) {
-    windowGrip = nil
-    panStart = nil
-    let press = overviewPress
-    overviewPress = nil
-    owner?.endDrag()
-    guard let press, let owner, press.tool == owner.tool, owner.zoom == 1 else { return }
-    if press.tool == .number { owner.down(press.point, double: false) }
-    owner.focusDocument(at: press.point, editText: press.tool == .text)
-  }
-  override func keyDown(with e: NSEvent) { if owner?.handle(e) != true { super.keyDown(with: e) } }
-}
 private struct ColorPreview: View {
   let rgb: RGB
   var body: some View {
@@ -457,9 +55,14 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     min(width, screen.width * 0.85)
   }
 
-  private var pendingTextPoint: CGPoint?
-  private(set) var zoomAnimation: Timer?
-  private var finalZoom: (value: CGFloat, focus: CGPoint)?
+  private struct ZoomTransition {
+    let target: CGFloat
+    let focus: CGPoint
+    let editText: Bool
+    var timer: Timer?
+  }
+  private var transition: ZoomTransition?
+  var isZooming: Bool { transition != nil }
 
   func showOverview() {
     finishZoom()
@@ -472,17 +75,16 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
 
   func focusDocument(at point: CGPoint, editText: Bool = false) {
     guard isDocument, zoom == 1, before == nil, typing == nil, !outline.cropping,
-      zoomAnimation == nil else { return }
+      !isZooming else { return }
     overviewFocus = nil
-    if editText { pendingTextPoint = point }
-    animateZoom(to: documentWidth / canvasExtent.width / fitScale, focus: point)
+    animateZoom(to: documentWidth / canvasExtent.width / fitScale, focus: point, editText: editText)
   }
 
-  private func animateZoom(to target: CGFloat, focus: CGPoint) {
+  private func animateZoom(to target: CGFloat, focus: CGPoint, editText: Bool = false) {
     let initial = zoom
     let initialY = focus.y * scale + pan.y
     let started = ProcessInfo.processInfo.systemUptime
-    finalZoom = (target, focus)
+    transition = ZoomTransition(target: target, focus: focus, editText: editText)
     guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window.isVisible else {
       finishZoom()
       return
@@ -496,22 +98,22 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       applyZoom(initial + (target - initial) * progress, focus: focus,
         anchor: CGPoint(x: canvas.bounds.midX, y: y))
     }
-    zoomAnimation = timer
+    transition?.timer = timer
     RunLoop.main.add(timer, forMode: .common)
     layout()
   }
 
+  private func cancelZoom() {
+    transition?.timer?.invalidate()
+    transition = nil
+  }
+
   func finishZoom() {
-    guard let target = finalZoom else { return }
-    zoomAnimation?.invalidate()
-    zoomAnimation = nil
-    finalZoom = nil
-    applyZoom(target.value, focus: target.focus,
+    guard let transition else { return }
+    cancelZoom()
+    applyZoom(transition.target, focus: transition.focus,
       anchor: CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
-    if let point = pendingTextPoint {
-      pendingTextPoint = nil
-      down(point, double: false)
-    }
+    if transition.editText { down(transition.focus, double: false) }
     layout()
   }
 
@@ -528,7 +130,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     frame.size.width += delta
     let visible = screenRect
     frame.origin.x = max(visible.minX, min(frame.minX - delta / 2, visible.maxX - frame.width))
+    // AppKit can synchronously send windowDidMove before the canvas has its new size.
+    positioning = true
     window.setFrame(frame, display: false)
+    positioning = false
     canvas.setFrameSize(CGSize(width: width, height: canvas.frame.height))
     outline.frame = window.contentView!.bounds
   }
@@ -542,15 +147,20 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   func moveView(_ point: CGPoint) {
     guard before == nil, !outline.cropping, typing == nil else { return }
+    updatePan(point, scaleChanged: false)
+  }
+
+  private func updatePan(_ point: CGPoint, scaleChanged: Bool) {
     let b = canvas.bounds
     let image = cropRect.applying(CGAffineTransform(scaleX: scale, y: scale))
     let extent = canvasExtent.applying(CGAffineTransform(scaleX: scale, y: scale))
-    pan = CGPoint(
+    let next = CGPoint(
       x: min(-extent.minX, b.width - image.minX - 1, max(point.x, b.width - extent.maxX, 1 - image.maxX)),
       y: min(-extent.minY, b.height - image.minY - 1, max(point.y, b.height - extent.maxY, 1 - image.maxY)))
+    guard scaleChanged || next != pan else { return }
+    pan = next
     canvas.needsDisplay = true
     outline.needsDisplay = true
-    window.invalidateCursorRects(for: outline)
     loupe?.orderOut(nil)
   }
   func setZoom(_ value: CGFloat, at point: CGPoint? = nil) {
@@ -574,8 +184,8 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     zoom = min(isDocument ? max(16, 4 / fitScale) : 16, max(1, value))
     if isDocument { resizeDocument() }
     let x = p.x + (canvas.bounds.width - oldWidth) / 2
-    moveView(CGPoint(x: x - focus.x * scale, y: p.y - focus.y * scale))
-    if zoomAnimation == nil {
+    updatePan(CGPoint(x: x - focus.x * scale, y: p.y - focus.y * scale), scaleChanged: true)
+    if !isZooming {
       updateDimensions()
       refresh()
     } else {
@@ -675,7 +285,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       } ?? activeScreen())
     let visible = screen.visibleFrame
     let compact = Bar.compact(
-      width: visible.width, pinned: Flows.shared.items.filter { $0.pinned }.count)
+      width: visible.width, pinned: Flows.shared.pinnedCount)
     let size = renderer.bounds.size
     let (frame, scale) = AnnotationLayout(screen: visible, compact: compact)
       .preview(pixels: size, anchor: anchor)
@@ -729,6 +339,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     switches.becomesKeyOnlyIfNeeded = true
     paletteWindow.becomesKeyOnlyIfNeeded = true
     hosting = NSHostingView(rootView: Bar(editor: self))
+    hosting?.sizingOptions = [.intrinsicContentSize]
     paletteWindow.contentView = hosting
     choose(settings.initial)
   }
@@ -739,7 +350,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     let old = window.frame
     let margin = ScreenshotOutline.margin
     let visible = screenRect
-    let compact = Bar.compact(width: visible.width, pinned: Flows.shared.items.filter { $0.pinned }.count)
+    let compact = Bar.compact(width: visible.width, pinned: Flows.shared.pinnedCount)
     let layout = AnnotationLayout(screen: visible, compact: compact)
     let maxHeight = visible.height - layout.belowSpace - AnnotationLayout.tagSpace - 2 * margin - 2
     let next = min(initialScale, (visible.width - 2 * margin) / extent.width, max(1, maxHeight) / extent.height)
@@ -797,7 +408,6 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     fitCanvasExtent()
     moveView(pan)
     outline.needsDisplay = true
-    window.invalidateCursorRects(for: outline)
     updateDimensions()
     if let captureArea, RepeatArea.last == (lastAppliedArea ?? captureArea) {
       let realPixels = cropRect.intersection(renderer.bounds)
@@ -812,7 +422,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func updateDimensions() {
     let caption = String(Int(cropRect.width)) + " × " + String(Int(cropRect.height)) + " px"
     if let badge = dimensions.contentView as? ExportBadge {
-      badge.stringValue = "⠿  " + caption + (zoom > 1 && !isDocument ? "   \(zoomPercent)%" : "")
+      let label = "⠿  " + caption + (zoom > 1 && !isDocument ? "   \(zoomPercent)%" : "")
+      guard badge.stringValue != label else { return }
+      badge.stringValue = label
       badge.invalidateIntrinsicContentSize()
     }
   }
@@ -833,7 +445,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     defer { positioning = false }
     let visible = screenRect
     let compact = Bar.compact(
-      width: visible.width, pinned: Flows.shared.items.filter { $0.pinned }.count)
+      width: visible.width, pinned: Flows.shared.pinnedCount)
     let placement = AnnotationLayout(screen: visible, compact: compact)
       .position(window.frame, preferBelow: captureArea != nil)
     if placement.frame.origin != window.frame.origin {
@@ -843,7 +455,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     Notice.shared.follow(self)
     let image = window.convertToScreen(canvas.frame)
     let halo = image.insetBy(dx: -AnnotationGlow.reach, dy: -AnnotationGlow.reach)
-    if glow.frame != halo { glow.setFrame(halo, display: true) }
+    glow.place(at: halo)
     let size = host.fittingSize
     func left(_ width: CGFloat) -> CGFloat {
       max(visible.minX, min(frame.midX - width / 2, visible.maxX - width))
@@ -852,7 +464,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       let y = placement.below ? frame.maxY + 5 : frame.minY - tag.height - 5
       let x = max(visible.minX, min(image.minX, visible.maxX - tag.width - (captureArea == nil ? 0 : 65)))
       let badge = CGRect(origin: CGPoint(x: x, y: y), size: tag)
-      dimensions.setFrame(badge, display: true)
+      dimensions.place(at: badge)
       if isDocument {
         layoutDocumentZoom(image: image, badge: badge, visible: visible)
       } else {
@@ -864,15 +476,15 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       ? image.minY - AnnotationLayout.gap + AnnotationLayout.topPadding - size.height
       : image.maxY + AnnotationLayout.gap - (kind == .picker && sampled == nil ? 10 : 2)
     let automatic = CGRect(origin: CGPoint(x: left(size.width), y: y), size: size)
-    paletteWindow.setFrame(toolbarPosition.frame(default: automatic), display: true)
+    paletteWindow.place(at: toolbarPosition.frame(default: automatic))
   }
   func refresh() {
     canvas.needsDisplay = true
     refreshToolbar()
   }
   func refreshToolbar() {
-    window.invalidateCursorRects(for: canvas)
     guard !refreshQueued else { return }
+    window.invalidateCursorRects(for: canvas)
     refreshQueued = true
     objectWillChange.send()
     DispatchQueue.main.async { [weak self] in
@@ -1304,7 +916,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
   }
   func handle(_ e: NSEvent) -> Bool {
-    if zoomAnimation != nil {
+    if isZooming {
       finishZoom()
       if let typing {
         // The key arrived while the canvas was still first responder.
@@ -1499,10 +1111,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     renderer.releaseCaches()
   }
   func close(restoreFocus: Bool = true) {
-    zoomAnimation?.invalidate()
-    zoomAnimation = nil
-    finalZoom = nil
-    pendingTextPoint = nil
+    cancelZoom()
     desktopPicker?.stop()
     if NSColorPanel.sharedColorPanelExists {
       NSColorPanel.shared.setTarget(nil)

@@ -1,5 +1,17 @@
 import SwiftUI
 
+extension NSPanel {
+  // SwiftUI handles content invalidation. Moving a panel does not require repainting it.
+  func place(at rect: CGRect) {
+    guard frame != rect else { return }
+    if frame.size == rect.size {
+      setFrameOrigin(rect.origin)
+    } else {
+      setFrame(rect, display: true)
+    }
+  }
+}
+
 // Keep the top row in place across tool changes, even if the second row disappears.
 final class ToolbarPosition {
   var anchor: CGPoint?

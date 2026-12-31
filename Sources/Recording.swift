@@ -218,8 +218,10 @@ final class RecordingSession: ObservableObject {
     let ratio = RecordingLayout.ratios.first { abs(aspect - CGFloat($0.0) / CGFloat($0.1)) < 0.001 }
     let label = ratio.map { "\($0.0):\($0.1)" } ?? String(format: "%.2f:1", aspect)
     if ratioName != label { ratioName = label }
-    dimensions.stringValue = "\(Int(size.width)) × \(Int(size.height))  ·  \(label)"
-    switcher.title = full ? "切换为框选或窗口录屏  F" : "切换为全屏录屏  F"
+    let caption = "\(Int(size.width)) × \(Int(size.height))  ·  \(label)"
+    if dimensions.stringValue != caption { dimensions.stringValue = caption }
+    let title = full ? "切换为框选或窗口录屏  F" : "切换为全屏录屏  F"
+    if switcher.title != title { switcher.title = title }
     let w = dimensions.intrinsicContentSize.width + 18
     let r = switcher.intrinsicContentSize.width + 18
     let x = min(max(visible.minX, frame.minX), visible.maxX - w - r - 8)
@@ -229,7 +231,7 @@ final class RecordingSession: ObservableObject {
       (1, switcher as NSControl, r, min(visible.maxX - r, max(x + w + 8, frame.maxX - r))),
     ] {
       let badge = badges[i]
-      badge.setFrame(CGRect(x: left, y: y, width: width, height: 24), display: true)
+      badge.place(at: CGRect(x: left, y: y, width: width, height: 24))
       v.frame = CGRect(
         x: 4, y: (24 - v.intrinsicContentSize.height) / 2, width: width - 8,
         height: v.intrinsicContentSize.height)
@@ -446,9 +448,9 @@ final class RecordingSession: ObservableObject {
   }
 
   func layout() {
-    ink?.setFrame(frame, display: true)
+    ink?.place(at: frame)
     camera.layout()
-    outline?.setFrame(frame.insetBy(dx: -7, dy: -7), display: true)
+    outline?.place(at: frame.insetBy(dx: -7, dy: -7))
     ink?.invalidateCursorRects(for: canvas)
     let display =
       NSScreen.screens.max {
@@ -459,14 +461,13 @@ final class RecordingSession: ObservableObject {
     positionBadges(display.visibleFrame)
     let size = panel.contentView?.fittingSize ?? .zero
     if phase == .countdown || phase == .authorizing {
-      panel.setFrame(
-        CGRect(
-          x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width,
-          height: size.height), display: true)
+      panel.place(at: CGRect(
+        x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+        width: size.width, height: size.height))
       return
     }
     let automatic = RecordingLayout.toolbar(for: frame, size: size, screen: display.visibleFrame)
-    panel.setFrame(toolbarPosition.frame(default: automatic), display: true)
+    panel.place(at: toolbarPosition.frame(default: automatic))
   }
 
   func move(dx: CGFloat, dy: CGFloat) {

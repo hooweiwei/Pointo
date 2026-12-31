@@ -12,6 +12,7 @@ struct Failure: LocalizedError {
 }
 final class Flows: ObservableObject {
   static let shared = Flows()
+  var pinnedCount: Int { items.lazy.filter(\.pinned).count }
   @Published var items: [Flow] =
     (try? JSONDecoder().decode([Flow].self, from: defaults.data(forKey: "flows") ?? Data())) ?? []
   {

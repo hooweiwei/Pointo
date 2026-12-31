@@ -137,7 +137,7 @@ struct Bar: View {
   var body: some View {
     let hasOptions = kind != .picker || editor.sampled != nil
     VStack(spacing: 6) {
-      if Self.compact(width: editor.screenRect.width, pinned: pinned.count) {
+      if Self.compact(width: editor.screenRect.width, pinned: flows.pinnedCount) {
         row {
           grip
           drawing
@@ -174,7 +174,7 @@ struct Bar: View {
     .onHover { inside in
       if inside { editor.desktopPicker?.pause() }
     }
-    .onChange(of: pinned.count) { _, _ in
+    .onChange(of: flows.pinnedCount) { _, _ in
       DispatchQueue.main.async { [weak editor] in editor?.layout() }
     }
   }

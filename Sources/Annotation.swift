@@ -107,13 +107,18 @@ final class AnnotationGlow: NSView {
     super.viewDidChangeBackingProperties()
     needsDisplay = true
   }
+  // Beyond the stretch caps, Core Animation can reuse the existing layer contents.
+  private func tileSize(_ size: CGSize) -> CGSize {
+    CGSize(width: min(size.width, 82), height: min(size.height, 82))
+  }
   override func setFrameSize(_ size: NSSize) {
+    let previous = tileSize(bounds.size)
     super.setFrameSize(size)
-    needsDisplay = true
+    if previous != tileSize(bounds.size) { needsDisplay = true }
   }
   override func updateLayer() {
     guard let layer else { return }
-    let size = CGSize(width: min(bounds.width, 82), height: min(bounds.height, 82))
+    let size = tileSize(bounds.size)
     let scale = window?.backingScaleFactor ?? 1
     guard size.width > 64, size.height > 64,
       let bitmap = CGContext(
@@ -181,5 +186,15 @@ final class AnnotationGlow: NSView {
         context.restoreGState()
       }
     }
+  }
+}
+
+extension Editor {
+  func placeAccessory(image: CGRect, badge: CGRect, visible: CGRect) {
+    guard let size = switches.contentView?.fittingSize else { return }
+    let x = min(visible.maxX - size.width, max(badge.maxX + 8, image.maxX - size.width))
+    switches.place(at: CGRect(x: x, y: badge.midY - size.height / 2, width: size.width, height: size.height))
+    if switches.parent == nil { window.addChildWindow(switches, ordered: .above) }
+    if window.isVisible && !switches.isVisible { switches.orderFront(nil) }
   }
 }

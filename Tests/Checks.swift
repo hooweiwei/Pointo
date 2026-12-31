@@ -180,7 +180,7 @@ func runChecks() {
     click(focus)
     pump()
     pump()
-    check(edit.zoom > 1 && edit.sheet.marks.isEmpty && edit.zoomAnimation == nil &&
+    check(edit.zoom > 1 && edit.sheet.marks.isEmpty && !edit.isZooming &&
       abs(edit.imagePoint(CGPoint(x: 0, y: canvas.bounds.midY)).y - focus.y) < 1,
       "overview click centers the requested row without drawing")
     check(edit.switches.isVisible && !edit.switches.frame.intersects(edit.dimensions.frame)
@@ -219,6 +219,11 @@ func runChecks() {
     edit.moveView(CGPoint(x: 0, y: -99999))
     let bottom = edit.imagePoint(CGPoint(x: 0, y: edit.canvas.bounds.height))
     check(abs(bottom.y - 5261) < 0.01, "document scroll reaches last row")
+    edit.canvas.displayIfNeeded()
+    edit.canvas.layer?.displayIfNeeded()
+    edit.moveView(CGPoint(x: 0, y: -100000))
+    check(!edit.canvas.needsDisplay && edit.canvas.layer?.needsDisplay() != true,
+      "scrolling beyond last row skips canvas invalidation")
     let start = edit.imagePoint(CGPoint(x: 80, y: edit.canvas.bounds.height - 90))
     edit.down(start, double: false)
     edit.drag(start.offset(55, 55), shift: false)
@@ -694,6 +699,12 @@ func runChecks() {
     }
     let session = ScrollSession()
     let controls = try! session.simulate(frames, upward: up)
+    check(session.size == "128 × 600 px · 高度上限 30000 px", "scroll dimensions reflect actual stitched rows")
+    var statusChanges = 0
+    let observer = session.objectWillChange.sink { statusChanges += 1 }
+    session.pause(session.message)
+    check(statusChanges == 0, "unchanged pause reason does not refresh scroll controls")
+    observer.cancel()
     controls.setFrameSize(controls.fittingSize)
     capture(controls, "scroll-lost")
     let end = up ? 0..<256 : 344..<600

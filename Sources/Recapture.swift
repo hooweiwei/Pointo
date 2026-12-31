@@ -70,13 +70,7 @@ extension Editor {
       switches.contentView = NSHostingView(
         rootView: RecaptureBar(editor: self, full: full, compact: compact))
     }
-    let size = switches.contentView!.fittingSize
-    let x = min(visible.maxX - size.width, max(badge.maxX + 6, image.maxX - size.width))
-    switches.setFrame(
-      CGRect(x: x, y: badge.midY - size.height / 2, width: size.width, height: size.height),
-      display: true)
-    if switches.parent == nil { window.addChildWindow(switches, ordered: .above) }
-    if window.isVisible && !switches.isVisible { switches.orderFront(nil) }
+    placeAccessory(image: image, badge: badge, visible: visible)
   }
 
   func recapture(scroll: Bool) {

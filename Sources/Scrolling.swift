@@ -161,7 +161,7 @@ final class ScrollSession: ObservableObject {
       maxPreview = 480
       refreshCut()
       message = upward ? "未接上，请向下滚回一小段" : "未接上，请向上滚回一小段"
-      size = "128 × 600 / 30000 px"
+      updateDimensions()
       return NSHostingView(rootView: ScrollControls(session: self))
     }
   #endif
@@ -175,12 +175,28 @@ final class ScrollSession: ObservableObject {
     if CGRect(x: x, y: y, width: w, height: h).intersects(controls.frame) {
       y = controls.frame.midY > visible.midY ? controls.frame.minY - 8 - h : controls.frame.maxY + 8
     }
-    side.setFrame(CGRect(x: x, y: y, width: w, height: h), display: true)
+    side.place(at: CGRect(x: x, y: y, width: w, height: h))
     if !side.isVisible { side.orderFrontRegardless() }
   }
   @Published var preview: ScrollStitch.Preview?
-  @Published var message = "正在准备首帧…"
-  @Published var size = "请先保持页面静止"
+  @Published private(set) var message = "正在准备首帧…"
+  @Published private(set) var size = "请先保持页面静止"
+
+  private func updateDimensions() {
+    size = "\(stitch.width) × \(total) px · 高度上限 \(ScrollStitch.heightLimit(width: stitch.width)) px"
+  }
+
+  private func showStatus(_ text: String) {
+    if message != text { message = text }
+  }
+
+  private var captureStatus: String {
+    if manual || trim > 0 { return "已选裁剪范围 · 可撤销" }
+    if automatic { return "自动滚动中 · 空格暂停" }
+    if rewind > 0 { return "已回滚 · 可裁到这里" }
+    return pauseReason ?? bodyHint ?? "空格自动滚动 · 也可手动滚动"
+  }
+
   @Published private(set) var automatic = false
   @Published private(set) var directionLocked = false
   @Published var upward = false
@@ -304,7 +320,7 @@ final class ScrollSession: ObservableObject {
           let direction = upward
           let start = ProcessInfo.processInfo.systemUptime
           processing = true
-          let (step, thumb, dimensions) = try await Self.ingest(
+          let (step, thumb) = try await Self.ingest(
             image, into: stitch, upward: direction,
             detect: !directionLocked && !explicitDirection && !automatic,
             maxPreview: maxPreview)
@@ -326,8 +342,8 @@ final class ScrollSession: ObservableObject {
           switch step {
           case .added:
             if total > viewport {
-              directionLocked = true
-              upward = stitch.goingUp
+              if !directionLocked { directionLocked = true }
+              if upward != stitch.goingUp { upward = stitch.goingUp }
               pauseReason = nil
             }
 
@@ -338,25 +354,22 @@ final class ScrollSession: ObservableObject {
                 bodyHint = center.y < 0.5 ? "请在上方正文滚动" : "请在下方正文滚动"
               }
             }
-            size = dimensions
-            message = bodyHint ?? "空格自动滚动 · 也可手动滚动"
+            updateDimensions()
+            showStatus(captureStatus)
           case .still:
-            message =
-              trim > 0
-              ? "已选裁剪范围 · 可撤销"
-              : rewind > 0 ? "已回滚 · 可裁到这里" : pauseReason ?? bodyHint ?? "空格自动滚动 · 也可手动滚动"
+            showStatus(captureStatus)
           case .mismatch:
             if misses >= 5 {
               pause(upward ? "未接上，请向下滚回一小段" : "未接上，请向上滚回一小段")
             } else {
-              message = "正在对齐画面…"
+              showStatus("正在对齐画面…")
             }
           case .limit:
             stop("已到长度上限，保留已拼接部分")
             return
           }
           if manual || trim > 0 {
-            message = "已选裁剪范围 · 可撤销"
+            showStatus("已选裁剪范围 · 可撤销")
             continue
           }
           if finalFrame && (step != .mismatch || misses >= 5) {
@@ -368,7 +381,6 @@ final class ScrollSession: ObservableObject {
             return
           }
           if automatic {
-            if step != .mismatch { message = "自动滚动中 · 空格暂停" }
             switch pacer.observe(
               step, at: ProcessInfo.processInfo.systemUptime, processing: elapsed)
             {
@@ -407,9 +419,7 @@ final class ScrollSession: ObservableObject {
   private static func ingest(
     _ frame: CGImage, into stitch: ScrollStitch, upward: Bool, detect: Bool, maxPreview: Int
   ) async throws
-    -> (
-      ScrollStitch.Step, ScrollStitch.Preview?, String
-    )
+    -> (ScrollStitch.Step, ScrollStitch.Preview?)
   {
     let oldBack = stitch.rewind
     let step = try stitch.append(frame, upward: upward, track: true, detect: detect)
@@ -420,11 +430,7 @@ final class ScrollSession: ObservableObject {
     }
     let refresh =
       step == .added || (oldBack != stitch.rewind && rows(oldBack) != rows(stitch.rewind))
-    return (
-      step,
-      refresh ? stitch.preview(back: stitch.rewind, maxHeight: maxPreview) : nil,
-      "\(stitch.width) × \(stitch.height) px · 高度上限 \(ScrollStitch.heightLimit(width: stitch.width)) px"
-    )
+    return (step, refresh ? stitch.preview(back: stitch.rewind, maxHeight: maxPreview) : nil)
   }
 
   func toggleAutomatic() {
@@ -460,9 +466,9 @@ final class ScrollSession: ObservableObject {
     automatic = true
   }
   func pause(_ reason: String) {
-    automatic = false
+    if automatic { automatic = false }
     pauseReason = reason
-    message = reason
+    showStatus(reason)
   }
   private func stop(_ explanation: String) {
     finishing = false

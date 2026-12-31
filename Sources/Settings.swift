@@ -1011,7 +1011,7 @@ struct SettingsView: View {
           smallButton("arrow.down", "下移") { flows.items.swapAt(i, i + 1) }.disabled(
             i + 1 == flows.items.count)
           smallButton(item.pinned ? "pin.fill" : "pin", item.pinned ? "从工具栏取消固定" : "固定到工具栏") {
-            if !item.pinned && flows.items.filter({ $0.pinned }).count >= 3 {
+            if !item.pinned && flows.pinnedCount >= 3 {
               flows.message = "最多固定三项"
               return
             }
@@ -1042,7 +1042,7 @@ struct SettingsView: View {
               if visible && !flows.listed { flows.reload() }
             #endif
           }
-        Text("已固定到工具栏 \(flows.items.filter{$0.pinned}.count) / 3").settingsNote()
+        Text("已固定到工具栏 \(flows.pinnedCount) / 3").settingsNote()
         Spacer()
         Button("刷新列表") { flows.reload() }.buttonStyle(.bordered).disabled(flows.loading)
       }
