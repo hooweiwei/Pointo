@@ -682,7 +682,7 @@ final class RecordingSession: ObservableObject {
   func stop() {
     guard canStop else { return }
     phase = .saving
-    camera.close()
+    camera.shutdown()
     updateKeys()
     tool = nil
     panel.orderOut(nil)
@@ -709,7 +709,7 @@ final class RecordingSession: ObservableObject {
   private func finish(_ error: Error?) {
     guard phase != .ended else { return }
     phase = .ended
-    camera.close()
+    camera.shutdown()
     if let keyMonitor {
       NSEvent.removeMonitor(keyMonitor)
       self.keyMonitor = nil

@@ -31,7 +31,12 @@ func runChecks() {
       window.isReleasedWhenClosed = false
       window.backgroundColor = .systemBlue
       window.isOpaque = true
+      let fixture = RecordingCanvas(frame: CGRect(origin: .zero, size: window.frame.size))
+      window.contentView = fixture
       window.orderFrontRegardless()
+      let camera = RecordingCamera()
+      camera.preview(in: fixture, style: CameraStyle())
+      defer { camera.shutdown() }
       let overlay = NSPanel(
         contentRect: window.frame, styleMask: .borderless, backing: .buffered, defer: false)
       overlay.backgroundColor = .systemRed
@@ -65,7 +70,7 @@ func runChecks() {
         filter: SCContentFilter(desktopIndependentWindow: own),
         size: own.frame.size, region: nil)
       guard
-        let ink = NSApp.windows.first(where: { $0.isVisible && $0.contentView is RecordingCanvas }),
+        let ink = NSApp.windows.first(where: { $0.isVisible && ($0.contentView as? RecordingCanvas)?.session === session }),
         content.windows.contains(where: {
           $0.windowID == CGWindowID(ink.windowNumber)
         })
@@ -117,7 +122,7 @@ func runChecks() {
       session.tool = .pen
       guard session.showingTools,
         NSApp.windows.contains(where: {
-          $0.isVisible && $0.contentView is RecordingCanvas && !$0.ignoresMouseEvents
+          $0.isVisible && ($0.contentView as? RecordingCanvas)?.session === session && !$0.ignoresMouseEvents
         })
       else { throw Failure("Annotation input unavailable") }
       let mark = Mark(
@@ -160,6 +165,12 @@ func runChecks() {
       guard let color, color.blueComponent > color.redComponent else {
         throw Failure("Overlay entered movie")
       }
+      let sample = NSBitmapImageRep(cgImage: frame).colorAt(x: frame.width * 334 / 440,
+        y: frame.height * 194 / 300)?.usingColorSpace(.sRGB)
+      guard let sample, sample.greenComponent > color.greenComponent + 0.08 else {
+        throw Failure("Missing simulated camera layer in MP4")
+      }
+      print("PASS simulated camera layer in native MP4")
       print(
         "PASS native MP4", duration.seconds, frame.width, frame.height, "muted, overlay excluded")
       try await Task.sleep(for: .milliseconds(500))

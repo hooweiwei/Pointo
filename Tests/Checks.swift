@@ -1649,6 +1649,12 @@ func runChecks() {
       let camera = preview.camera
       check(!camera.enabled && camera.controls == nil, "camera opt-in only")
       var style = CameraStyle()
+      let oldStyle = try JSONDecoder().decode(CameraStyle.self,
+        from: Data(#"{"device":"","size":180,"square":false,"mirror":true}"#.utf8))
+      check(oldStyle == style && oldStyle.targetFPS == 30, "2.2.0 camera preferences stay compatible")
+      var economy = oldStyle
+      economy.lowPower = true
+      check(economy.targetFPS == 15 && economy.preset == .vga640x480, "low power camera preference")
       let legacy = try JSONEncoder().encode(RecordingOptions())
       let decoded = try JSONDecoder().decode(RecordingOptions.self, from: legacy)
       check(decoded.camera == nil && decoded.delay == 3, "legacy recording preferences")
@@ -1675,6 +1681,7 @@ func runChecks() {
       var resumed = false
       camera.resume { resumed = true }
       check(resumed && camera.enabled && canvas.cameraRect.minX == 16, "resume retains position")
+      check(camera.controls === controls, "camera reuses excluded controls after resume")
       camera.close()
       check(canvas.cameraRect.isNull && camera.controls == nil && !camera.enabled, "camera detached")
       for size in CameraStyle.sizes {

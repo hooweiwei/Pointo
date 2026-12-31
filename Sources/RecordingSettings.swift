@@ -189,6 +189,10 @@ private struct CameraSettings: View {
         Text("大").tag(240)
       }
       Toggle("镜像画面", isOn: $style.mirror)
+      Toggle("低功耗画中画", isOn: Binding(
+        get: { style.lowPower == true }, set: { style.lowPower = $0 }))
+      Text("低功耗模式优先使用 480p、15 帧/秒。实际规格取决于设备，不影响屏幕录制分辨率。")
+        .font(.callout).foregroundStyle(.secondary)
       Text("仅框选和全屏录制支持画中画。每次录制需手动开启摄像头，麦克风单独控制。")
         .font(.callout).foregroundStyle(.secondary)
     }

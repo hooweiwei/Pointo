@@ -6,6 +6,9 @@ struct CameraStyle: Codable, Equatable {
   var size = 180
   var square = false
   var mirror = true
+  var lowPower: Bool?
+  var targetFPS: Int32 { lowPower == true ? 15 : 30 }
+  var preset: AVCaptureSession.Preset { lowPower == true ? .vga640x480 : .hd1280x720 }
 
   static let sizes = [120, 180, 240]
   static func devices() -> [AVCaptureDevice] {
@@ -41,6 +44,29 @@ private final class CameraSource {
   private static let queue = DispatchQueue(label: "Pointo.camera", qos: .userInitiated)
   private let session = AVCaptureSession()
   private var observers: [NSObjectProtocol] = []
+  private var restoreRate: (() -> Void)?
+
+  // Never force an unsupported duration on an external or variable-rate device.
+  private func limitRate(_ fps: Int32, on device: AVCaptureDevice) {
+    guard (try? device.lockForConfiguration()) != nil else { return }
+    defer { device.unlockForConfiguration() }
+    let target = CMTime(value: 1, timescale: fps)
+    let format = device.activeFormat
+    let previous = device.activeVideoMinFrameDuration
+    guard !device.isAutoVideoFrameRateEnabled, previous.isNumeric, previous < target,
+      device.activeVideoMaxFrameDuration >= target,
+      format.videoSupportedFrameRateRanges.contains(where: {
+        $0.minFrameDuration <= target && target <= $0.maxFrameDuration
+      }) else { return }
+    device.activeVideoMinFrameDuration = target
+    restoreRate = {
+      guard device.isConnected, (try? device.lockForConfiguration()) != nil else { return }
+      defer { device.unlockForConfiguration() }
+      guard !device.isAutoVideoFrameRateEnabled, device.activeFormat === format,
+        device.activeVideoMinFrameDuration == target else { return }
+      device.activeVideoMinFrameDuration = previous
+    }
+  }
 
   func start(_ style: CameraStyle, completion: @escaping (Result<AVCaptureVideoPreviewLayer, Error>) -> Void) {
     Self.queue.async { [self] in
@@ -51,7 +77,7 @@ private final class CameraSource {
         let input = try AVCaptureDeviceInput(device: device)
         guard session.canAddInput(input) else { throw Failure("摄像头不可用，请检查设备是否被占用。") }
         session.addInput(input)
-        if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
+        if session.canSetSessionPreset(style.preset) { session.sessionPreset = style.preset }
         else if session.canSetSessionPreset(.medium) { session.sessionPreset = .medium }
         let center = NotificationCenter.default
         for (name, object) in [(AVCaptureDevice.wasDisconnectedNotification, device as NSObject),
@@ -65,6 +91,7 @@ private final class CameraSource {
         let preview = AVCaptureVideoPreviewLayer(session: session)
         session.startRunning()
         guard session.isRunning else { throw Failure("无法启动摄像头，请检查设备。") }
+        limitRate(style.targetFPS, on: device)
         DispatchQueue.main.async { completion(.success(preview)) }
       } catch { DispatchQueue.main.async { completion(.failure(error)) } }
     }
@@ -73,6 +100,8 @@ private final class CameraSource {
     Self.queue.async { [self] in
       for observer in observers { NotificationCenter.default.removeObserver(observer) }
       observers.removeAll()
+      restoreRate?()
+      restoreRate = nil
       if session.isRunning { session.stopRunning() }
       for input in session.inputs { session.removeInput(input) }
     }
@@ -114,6 +143,7 @@ private final class CameraPicture: NSView {
 private final class CameraHandle: NSView {
   weak var camera: RecordingCamera?
   private var dragStart: CGPoint?
+  private var lastMove: TimeInterval = 0
   private var tracking: NSTrackingArea?
   private let buttons = NSStackView()
   override init(frame: NSRect) {
@@ -158,10 +188,17 @@ private final class CameraHandle: NSView {
     dirtyRect.fill()
   }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  func reset() { dragStart = nil; buttons.isHidden = true }
   override func mouseEntered(with event: NSEvent) { buttons.isHidden = bounds.width < 102 }
   override func mouseExited(with event: NSEvent) { buttons.isHidden = true }
   override func mouseDown(with event: NSEvent) { dragStart = event.locationInWindow }
-  override func mouseDragged(with event: NSEvent) { move(false) }
+  override func mouseDragged(with event: NSEvent) {
+    // High-polling mice can emit multiple moves within a single display frame.
+    // The final mouse-up always applies the precise drop position.
+    guard event.timestamp - lastMove >= 1.0 / 120 else { return }
+    lastMove = event.timestamp
+    move(false)
+  }
   override func mouseUp(with event: NSEvent) { move(true); dragStart = nil }
   private func move(_ snap: Bool) {
     guard let start = dragStart else { return }
@@ -176,6 +213,8 @@ final class RecordingCamera: ObservableObject {
   private weak var canvas: RecordingCanvas?
   private var picture: CameraPicture?
   private var handle: NSPanel?
+  private var reusablePanel: NSPanel?
+  private var appliedStyle: CameraStyle?
   private var style = CameraStyle()
   private var anchor = CGPoint(x: 1, y: 1)
   private var generation = 0
@@ -223,17 +262,8 @@ final class RecordingCamera: ObservableObject {
     guard let canvas, let window = canvas.window else { close(); return }
     picture = image
     canvas.addSubview(image)
-    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered, defer: false)
-    panel.backgroundColor = .clear
-    panel.isOpaque = false
-    panel.hasShadow = false
-    panel.hidesOnDeactivate = false
-    panel.level = .floating
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    let surface = CameraHandle(frame: .zero)
-    surface.camera = self
-    panel.contentView = surface
+    let panel = reusablePanel ?? makePanel()
+    reusablePanel = panel
     handle = panel
     layout()
     panel.order(.above, relativeTo: window.windowNumber)
@@ -242,13 +272,35 @@ final class RecordingCamera: ObservableObject {
     complete()
   }
 
+  private func makePanel() -> NSPanel {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    panel.backgroundColor = .clear
+    panel.isOpaque = false
+    panel.hasShadow = false
+    panel.animationBehavior = .none
+    panel.hidesOnDeactivate = false
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    let surface = CameraHandle(frame: .zero)
+    surface.camera = self
+    panel.contentView = surface
+    return panel
+  }
+
   func layout() {
     guard let picture, let canvas, let window = canvas.window else { return }
     let rect = style.rect(in: canvas.bounds, anchor: anchor)
-    picture.frame = rect
-    picture.apply(style)
-    canvas.cameraRect = rect
-    handle?.setFrame(window.convertToScreen(canvas.convert(rect, to: nil)), display: true)
+    let resized = picture.frame.size != rect.size
+    if picture.frame != rect { picture.frame = rect }
+    if resized || appliedStyle != style {
+      picture.apply(style)
+      appliedStyle = style
+    }
+    if canvas.cameraRect != rect { canvas.cameraRect = rect }
+    let screen = window.convertToScreen(canvas.convert(rect, to: nil))
+    guard let handle, handle.frame != screen else { return }
+    handle.setFrame(screen, display: handle.frame.size != screen.size)
   }
 
   func drag(to origin: CGPoint, snap: Bool) {
@@ -282,7 +334,9 @@ final class RecordingCamera: ObservableObject {
   }
   private func detach() {
     generation += 1
+    (handle?.contentView as? CameraHandle)?.reset()
     handle?.orderOut(nil)
+    appliedStyle = nil
     handle = nil
     picture?.detach()
     picture = nil
@@ -301,6 +355,12 @@ final class RecordingCamera: ObservableObject {
     ready = completion
     launch()
   }
+  func shutdown() {
+    close()
+    reusablePanel?.contentView = nil
+    reusablePanel = nil
+  }
+
   func close() {
     suspended = false
     enabled = false

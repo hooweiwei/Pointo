@@ -20,6 +20,54 @@ private final class FixtureSegment: RecordingSegment {
 }
 
 func runChecks() {
+  @MainActor func checkHour(_ dir: URL) async throws {
+    // Six ten-minute segments. No physical camera, microphone or display access.
+    let input = dir.appendingPathComponent("ten-minutes.mp4")
+    let output = dir.appendingPathComponent("hour.mp4")
+    let chain = RecordingChain { FixtureSegment(input) }
+    var paused = false
+    var result: Result<Void, Error>?
+    chain.paused = { paused = true }
+    chain.resumed = { paused = false }
+    chain.completed = { error in
+      if let error { result = .failure(error) } else { result = .success(()) }
+    }
+    let source = RecordingSource(filter: SCContentFilter(), size: CGSize(width: 160, height: 90), region: nil)
+    try await chain.start(source, options: RecordingOptions(), file: output)
+    for i in 0..<6 {
+      chain.pause()
+      for _ in 0..<200 where !paused { try await Task.sleep(for: .milliseconds(10)) }
+      precondition(paused)
+      if i < 5 { await chain.resume(RecordingOptions()); precondition(!paused) }
+    }
+    await chain.stop(discard: false)
+    for _ in 0..<1500 where result == nil { try await Task.sleep(for: .milliseconds(20)) }
+    guard let result else { throw Failure("Long merge timed out") }
+    try result.get()
+    let asset = AVURLAsset(url: output)
+    let duration = try await asset.load(.duration).seconds
+    precondition(abs(duration - 3600) < 0.05)
+    for kind in [AVMediaType.video, .audio] {
+      let tracks = try await asset.loadTracks(withMediaType: kind)
+      precondition(tracks.count == 1)
+      let reader = try AVAssetReader(asset: asset)
+      let stream = AVAssetReaderTrackOutput(track: tracks[0], outputSettings: nil)
+      stream.alwaysCopiesSampleData = false
+      reader.add(stream)
+      guard reader.startReading() else { throw Failure("Unable to start sample reader") }
+      var end = 0.0, gap = 0.0, count = 0
+      while let sample = stream.copyNextSampleBuffer() {
+        let start = sample.presentationTimeStamp.seconds
+        gap = max(gap, abs(start - end))
+        end = start + sample.duration.seconds
+        count += sample.numSamples
+      }
+      print("timeline", kind.rawValue, "samples", count, "end", end, "max gap (s)", gap)
+      precondition(reader.status == .completed && gap < 0.05 && abs(end - duration) < 0.05)
+      if kind == .video { precondition(count == 108000) }
+    }
+    print("PASS one-hour synthetic MP4 with audio and video timestamp checks")
+  }
   setbuf(stdout, nil)
   NSApp.setActivationPolicy(.accessory)
   Task { @MainActor in
@@ -149,9 +197,12 @@ func runChecks() {
         precondition(results == [!failResume] && saved == expected)
       }
       print("PASS direct save without resume and preservation of first segment after resume failure")
+      if FileManager.default.fileExists(atPath: dir.appendingPathComponent("ten-minutes.mp4").path) {
+        try await checkHour(dir)
+      }
       exit(0)
     } catch { print("FAIL", error); exit(1) }
   }
-  DispatchQueue.main.asyncAfter(deadline: .now() + 25) { print("FAIL timeout"); exit(1) }
+  DispatchQueue.main.asyncAfter(deadline: .now() + 75) { print("FAIL timeout"); exit(1) }
   NSApp.run()
 }
