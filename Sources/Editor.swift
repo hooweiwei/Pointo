@@ -136,6 +136,7 @@ final class ScreenshotOutline: NSView {
   override func mouseDown(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
     guard let owner, let i = handle(p) else { return }
+    owner.finishZoom()
     owner.finishText(true)
     owner.endDrag()
     owner.selection = nil
@@ -310,6 +311,8 @@ final class Canvas: NSView {
   }
   override func mouseExited(with e: NSEvent) { owner?.loupe?.orderOut(nil) }
   var hand = false
+  // Defer the first mark until a drag is intentional. A click only changes the viewport.
+  private var overviewPress: (point: CGPoint, tool: Tool)?
   private var windowGrip: CGPoint?
   private var panStart: CGPoint?
   override func keyUp(with e: NSEvent) {
@@ -325,6 +328,7 @@ final class Canvas: NSView {
   }
   override func scrollWheel(with e: NSEvent) {
     guard let owner else { return }
+    owner.finishZoom()
     if e.modifierFlags.contains(.command) {
       owner.setZoom(
         owner.zoom * exp(e.scrollingDeltaY * 0.015), at: convert(e.locationInWindow, from: nil))
@@ -335,6 +339,8 @@ final class Canvas: NSView {
   }
   override func menu(for event: NSEvent) -> NSMenu? { owner?.markMenu(at: point(event)) }
   override func mouseDown(with e: NSEvent) {
+    overviewPress = nil
+    owner?.finishZoom()
     windowGrip = nil
     panStart = nil
     if hand, let owner, owner.zoom > 1 {
@@ -348,7 +354,24 @@ final class Canvas: NSView {
       return
     }
     let wasTyping = owner.typing != nil
-    owner.down(point(e), double: e.clickCount > 1, additive: additive,
+    let p = point(e)
+    if owner.isDocument, !wasTyping, !additive, !e.modifierFlags.contains(.option),
+      owner.tool != .picker, owner.before == nil {
+      if owner.tool == .select {
+        let hit = owner.sheet.topMark(at: p, tolerance: 6 / owner.scale)
+        if hit == nil, e.clickCount == 2 {
+          if owner.zoom > 1 { owner.showOverview() } else { owner.focusDocument(at: p) }
+          return
+        }
+        if hit != nil, owner.zoom == 1, e.clickCount == 1 {
+          overviewPress = (p, .select)
+        }
+      } else if owner.zoom == 1 {
+        overviewPress = (p, owner.tool)
+        return
+      }
+    }
+    owner.down(p, double: e.clickCount > 1, additive: additive,
                copying: e.modifierFlags.contains(.option))
     if owner.tool == .select, !wasTyping, !additive, owner.selection == nil, owner.typing == nil {
       windowGrip = e.locationInWindow
@@ -365,12 +388,23 @@ final class Canvas: NSView {
       owner?.moveView(convert(e.locationInWindow, from: nil).offset(-panStart.x, -panStart.y))
       return
     }
+    if let press = overviewPress, let owner {
+      guard point(e).distance(press.point) * owner.scale >= 3 else { return }
+      overviewPress = nil
+      guard owner.tool == press.tool else { return }
+      if press.tool != .select { owner.down(press.point, double: false) }
+    }
     owner?.drag(point(e), shift: e.modifierFlags.contains(.shift))
   }
   override func mouseUp(with e: NSEvent) {
     windowGrip = nil
     panStart = nil
+    let press = overviewPress
+    overviewPress = nil
     owner?.endDrag()
+    guard let press, let owner, press.tool == owner.tool, owner.zoom == 1 else { return }
+    if press.tool == .number { owner.down(press.point, double: false) }
+    owner.focusDocument(at: press.point, editText: press.tool == .text)
   }
   override func keyDown(with e: NSEvent) { if owner?.handle(e) != true { super.keyDown(with: e) } }
 }
@@ -420,7 +454,65 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     Self.readingWidth(canvasExtent.width, on: screenRect)
   }
   private static func readingWidth(_ width: CGFloat, on screen: CGRect) -> CGFloat {
-    width + 2 * ScreenshotOutline.margin <= screen.width ? width : screen.width * 0.85
+    min(width, screen.width * 0.85)
+  }
+
+  private var pendingTextPoint: CGPoint?
+  private(set) var zoomAnimation: Timer?
+  private var finalZoom: (value: CGFloat, focus: CGPoint)?
+
+  func showOverview() {
+    finishZoom()
+    finishText(true)
+    guard isDocument, zoom > 1, before == nil, !outline.cropping else { return }
+    let focus = imagePoint(CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
+    overviewFocus = focus
+    animateZoom(to: 1, focus: focus)
+  }
+
+  func focusDocument(at point: CGPoint, editText: Bool = false) {
+    guard isDocument, zoom == 1, before == nil, typing == nil, !outline.cropping,
+      zoomAnimation == nil else { return }
+    overviewFocus = nil
+    if editText { pendingTextPoint = point }
+    animateZoom(to: documentWidth / canvasExtent.width / fitScale, focus: point)
+  }
+
+  private func animateZoom(to target: CGFloat, focus: CGPoint) {
+    let initial = zoom
+    let initialY = focus.y * scale + pan.y
+    let started = ProcessInfo.processInfo.systemUptime
+    finalZoom = (target, focus)
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window.isVisible else {
+      finishZoom()
+      return
+    }
+    let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+      guard let self else { timer.invalidate(); return }
+      let t = (ProcessInfo.processInfo.systemUptime - started) / 0.22
+      if t >= 1 { finishZoom(); return }
+      let progress = CGFloat(1 - pow(1 - t, 3))
+      let y = initialY + (canvas.bounds.midY - initialY) * progress
+      applyZoom(initial + (target - initial) * progress, focus: focus,
+        anchor: CGPoint(x: canvas.bounds.midX, y: y))
+    }
+    zoomAnimation = timer
+    RunLoop.main.add(timer, forMode: .common)
+    layout()
+  }
+
+  func finishZoom() {
+    guard let target = finalZoom else { return }
+    zoomAnimation?.invalidate()
+    zoomAnimation = nil
+    finalZoom = nil
+    applyZoom(target.value, focus: target.focus,
+      anchor: CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
+    if let point = pendingTextPoint {
+      pendingTextPoint = nil
+      down(point, double: false)
+    }
+    layout()
   }
 
   func fitWidth() {
@@ -462,6 +554,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     loupe?.orderOut(nil)
   }
   func setZoom(_ value: CGFloat, at point: CGPoint? = nil) {
+    finishZoom()
     guard before == nil, !outline.cropping, typing == nil else { return }
     let p = point ?? CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
     var focus = imagePoint(p)
@@ -473,13 +566,21 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         overviewFocus = nil
       }
     }
+    applyZoom(value, focus: focus, anchor: p)
+  }
+
+  private func applyZoom(_ value: CGFloat, focus: CGPoint, anchor p: CGPoint) {
     let oldWidth = canvas.bounds.width
     zoom = min(isDocument ? max(16, 4 / fitScale) : 16, max(1, value))
     if isDocument { resizeDocument() }
     let x = p.x + (canvas.bounds.width - oldWidth) / 2
     moveView(CGPoint(x: x - focus.x * scale, y: p.y - focus.y * scale))
-    updateDimensions()
-    refresh()
+    if zoomAnimation == nil {
+      updateDimensions()
+      refresh()
+    } else {
+      layout()
+    }
   }
   var history = History()
   var sheet: Sheet {
@@ -623,10 +724,6 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     glow.contentView = AnnotationGlow(image: cg)
     paletteWindow.hasShadow = false
     paletteWindow.acceptsMouseMovedEvents = true
-    if isDocument {
-      zoom = documentWidth / size.width / fitScale
-      resizeDocument()
-    }
     dimensions.contentView = ExportBadge(owner: self)
     updateDimensions()
     switches.becomesKeyOnlyIfNeeded = true
@@ -715,7 +812,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func updateDimensions() {
     let caption = String(Int(cropRect.width)) + " × " + String(Int(cropRect.height)) + " px"
     if let badge = dimensions.contentView as? ExportBadge {
-      badge.stringValue = "⠿  " + caption + (zoom > 1 || isDocument ? "   \(zoomPercent)%" : "")
+      badge.stringValue = "⠿  " + caption + (zoom > 1 && !isDocument ? "   \(zoomPercent)%" : "")
       badge.invalidateIntrinsicContentSize()
     }
   }
@@ -756,7 +853,11 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       let x = max(visible.minX, min(image.minX, visible.maxX - tag.width - (captureArea == nil ? 0 : 65)))
       let badge = CGRect(origin: CGPoint(x: x, y: y), size: tag)
       dimensions.setFrame(badge, display: true)
-      layoutRecapture(image: image, badge: badge, visible: visible)
+      if isDocument {
+        layoutDocumentZoom(image: image, badge: badge, visible: visible)
+      } else {
+        layoutRecapture(image: image, badge: badge, visible: visible)
+      }
     }
     let y =
       placement.below
@@ -830,6 +931,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   @objc func customChanged(_ panel: NSColorPanel) { apply { $0.color = RGB(panel.color).hex } }
   func choose(_ next: Tool) {
+    finishZoom()
     desktopPicker?.stop()
     finishText(true)
     endDrag()
@@ -1166,6 +1268,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     mutate { sheet in for i in indices { sheet.marks.remove(at: i) } }
   }
   func action(_ n: String) {
+    finishZoom()
     if n != Tool.picker.rawValue { desktopPicker?.stop() }
     outline.finishCrop(cancel: false)
     finishText(true)
@@ -1201,6 +1304,14 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     }
   }
   func handle(_ e: NSEvent) -> Bool {
+    if zoomAnimation != nil {
+      finishZoom()
+      if let typing {
+        // The key arrived while the canvas was still first responder.
+        typing.keyDown(with: e)
+        return true
+      }
+    }
     if e.keyCode == 53, let desktopPicker {
       desktopPicker.cancel()
       return true
@@ -1246,7 +1357,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         setZoom(1 / fitScale)
         return true
       case 29, 82:
-        setZoom(1)
+        if isDocument { showOverview() } else { setZoom(1) }
         return true
       case 0:
         choose(.select)
@@ -1388,6 +1499,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     renderer.releaseCaches()
   }
   func close(restoreFocus: Bool = true) {
+    zoomAnimation?.invalidate()
+    zoomAnimation = nil
+    finalZoom = nil
+    pendingTextPoint = nil
     desktopPicker?.stop()
     if NSColorPanel.sharedColorPanelExists {
       NSColorPanel.shared.setTarget(nil)

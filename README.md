@@ -58,7 +58,7 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 - **框选后切换截图方式**　按 F 重新截取原选区所在的整个屏幕，按 S 沿用选区开始长截图。也可以点击图片右上角的按钮。
 - **滚动长截图**　手动或自动滚动时，侧边预览框标出当前画面。超长图自动显示当前位置附近的内容。截多了可往回滚并点「裁到这里」，也可以手动裁剪，完成前可撤销。[查看操作与长度限制](Docs/capture-workflow.md#滚动长截图)
-- **长图标注**　长图从顶部按宽度展开，滚动即可边看边标。移动工具中可切换「适宽」和「原图」（⌘1）。按 ⌘0 查看全图，再点「适宽」回到原来的位置。
+- **长图标注**　默认查看全图。选好标注工具，单击目标位置放大，或直接拖动在全图上画。放大后可滚动浏览，点右上角「全图」（⌘0）返回。[查看长图操作](Docs/capture-workflow.md#标注长图)
 - **连续截图与标注**　框选一次，翻页后按快捷键，就能把同一位置连续保存为 PNG。使用时间、应用和窗口标题自动命名，详见[连续截图与标注指南](Docs/capture-workflow.md)。
 - **固定对照**　点「将剪贴板图片置顶」，让参考图浮在其他窗口上方，适合边改稿边对照。
 - **交给快捷指令**　在「设置 → 截图 → 截图快捷指令」添加系统指令，最多固定三个。运行时传入带标注的 PNG，可接入自己的归档、转换等流程。
@@ -85,10 +85,10 @@ OCR 与翻译均无需配置 API 密钥。**系统翻译可能把文字发送到
 
 Pointo 2.0 起需要 macOS 15 或更高版本。macOS 14 用户请保留 [1.8.0](https://github.com/hooweiwei/Pointo/releases/tag/v1.8.0)，请勿升级至 2.x。
 
-| Mac 机型 | Pointo 2.2.2（Build 43） | 备用下载 |
+| Mac 机型 | Pointo 2.2.3（Build 44） | 备用下载 |
 | --- | --- | --- |
-| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.2/Pointo-2.2.2-macOS-arm64.dmg)（5.6 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.2/Pointo-2.2.2-macOS-arm64.zip)（2.7 MiB） |
-| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.2/Pointo-2.2.2-macOS-x86_64.dmg)（5.7 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.2/Pointo-2.2.2-macOS-x86_64.zip)（2.8 MiB） |
+| Apple Silicon，M 系列 | [下载 arm64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.3/Pointo-2.2.3-macOS-arm64.dmg)（5.6 MiB） | [下载 arm64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.3/Pointo-2.2.3-macOS-arm64.zip)（2.7 MiB） |
+| Intel | [下载 x86_64 DMG](https://github.com/hooweiwei/Pointo/releases/download/v2.2.3/Pointo-2.2.3-macOS-x86_64.dmg)（5.7 MiB） | [下载 x86_64 ZIP](https://github.com/hooweiwei/Pointo/releases/download/v2.2.3/Pointo-2.2.3-macOS-x86_64.zip)（2.8 MiB） |
 
 在  →「关于本机」查看芯片型号。请先退出旧版。打开 DMG，将 Pointo 拖入 Applications（应用程序），推出安装盘，再从「应用程序」打开。**不要直接在 DMG 中运行。** 下载 ZIP 时，解压后同样将 Pointo 拖入「应用程序」。
 
@@ -96,7 +96,7 @@ Pointo 2.0 起需要 macOS 15 或更高版本。macOS 14 用户请保留 [1.8.0]
 
 本版使用临时签名（ad-hoc），尚未使用 Developer ID 签名或经 Apple 公证。网页下载的文件可能带有隔离标记。若提示「无法验证开发者」或「Pointo.app 已损坏，无法打开。您应该将它移到废纸篓」，请点「取消」或关闭弹窗，不要点「移到废纸篓」。
 
-这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v2.2.2)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
+这类提示可能由签名限制引起。请确认文件来自 [Pointo 正式发布页](https://github.com/hooweiwei/Pointo/releases/tag/v2.2.3)，并核对同名 `.sha256` 文件。若校验不符或系统明确提示恶意软件，请停止安装。也可以[从源码构建](#从源码构建)。
 
 **方法一　通过系统设置打开（推荐）**
 

@@ -151,9 +151,70 @@ func runChecks() {
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
     let edit = Editor(tall)
     defer { edit.close(restoreFocus: false) }
-    let width = edit.canvas.bounds.width
-    check(edit.isDocument && edit.zoom > 1 && edit.pan == .zero
-      && abs(width - edit.scale * 1362) < 1, "tall image opens at top, fitted to width")
+    let canvas = edit.canvas
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint, count: Int = 1) {
+      let local = CGPoint(x: point.x * edit.scale + edit.pan.x, y: point.y * edit.scale + edit.pan.y)
+      let event = NSEvent.mouseEvent(with: type, location: canvas.convert(local, to: nil),
+        modifierFlags: [], timestamp: 0, windowNumber: edit.window.windowNumber, context: nil,
+        eventNumber: 0, clickCount: count, pressure: 1)!
+      switch type {
+      case .leftMouseDown: canvas.mouseDown(with: event)
+      case .leftMouseDragged: canvas.mouseDragged(with: event)
+      default: canvas.mouseUp(with: event)
+      }
+    }
+    func click(_ point: CGPoint, count: Int = 1) {
+      mouse(.leftMouseDown, point, count: count)
+      mouse(.leftMouseUp, point, count: count)
+    }
+    edit.show()
+    edit.choose(.rect)
+    check(edit.isDocument && edit.zoom == 1 && edit.pan == .zero && !edit.switches.isVisible
+      && abs(canvas.bounds.height - edit.scale * 5261) < 1, "tall image opens in full overview")
+    let focus = CGPoint(x: 640, y: 3650)
+    mouse(.leftMouseDown, focus)
+    mouse(.leftMouseDragged, focus.offset(350, 500))
+    mouse(.leftMouseUp, focus.offset(350, 500))
+    check(edit.zoom == 1 && edit.sheet.marks.count == 1, "overview drag draws without zoom")
+    edit.action("撤销")
+    click(focus)
+    pump()
+    pump()
+    check(edit.zoom > 1 && edit.sheet.marks.isEmpty && edit.zoomAnimation == nil &&
+      abs(edit.imagePoint(CGPoint(x: 0, y: canvas.bounds.midY)).y - focus.y) < 1,
+      "overview click centers the requested row without drawing")
+    check(edit.switches.isVisible && !edit.switches.frame.intersects(edit.dimensions.frame)
+      && !edit.switches.frame.intersects(edit.window.convertToScreen(canvas.frame)),
+      "zoom controls outside image and clear of dimensions")
+    let width = canvas.bounds.width
+    let readingPan = edit.pan
+    edit.choose(.pen)
+    check(edit.pan == readingPan && edit.switches.isVisible, "switching tools preserves reading position")
+    edit.showOverview()
+    edit.finishZoom()
+    check(edit.zoom == 1 && !edit.switches.isVisible, "overview hides document controls")
+    edit.choose(.number)
+    click(focus)
+    edit.finishZoom()
+    check(edit.zoom > 1 && edit.sheet.marks.count == 1 &&
+      edit.sheet.marks[0].a.distance(focus) < 0.1, "one click adds exactly one number at source point")
+    edit.setZoom(1)
+    edit.choose(.select)
+    click(focus)
+    edit.finishZoom()
+    check(edit.selection == 0 && edit.zoom > 1, "select and focus existing mark")
+    click(focus.offset(200, 120), count: 2)
+    edit.finishZoom()
+    check(edit.zoom == 1, "double click background restores full image")
+    edit.action("撤销")
+    edit.choose(.text)
+    click(focus)
+    let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: edit.window.windowNumber, context: nil, characters: "a",
+      charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+    if let field = edit.typing { field.keyDown(with: key) } else { _ = edit.handle(key) }
+    check(edit.typing?.string == "a" && edit.zoom > 1, "text zoom retains immediate first keystroke")
+    edit.finishText(false)
     edit.choose(.rect)
     edit.moveView(CGPoint(x: 0, y: -99999))
     let bottom = edit.imagePoint(CGPoint(x: 0, y: edit.canvas.bounds.height))

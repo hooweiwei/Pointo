@@ -301,12 +301,15 @@ struct Bar: View {
         }
       }
     } else if kind == .select {
-      chip("−") { editor.setZoom(editor.zoom / 1.25) }.help("缩小 ⌘−")
-      chip("\(editor.zoomPercent)%") { editor.setZoom(1) }.help("适应画布 ⌘0")
-      chip("＋") { editor.setZoom(editor.zoom * 1.25) }.help("放大 ⌘+")
       if editor.isDocument {
         chip("适宽") { editor.fitWidth() }.help("适应宽度，上下滚动查看")
-        chip("原图") { editor.setZoom(1 / editor.fitScale) }.help("原图尺寸 ⌘1")
+        if editor.zoom == 1 {
+          chip("原图") { editor.setZoom(1 / editor.fitScale) }.help("原图尺寸 ⌘1")
+        }
+      } else {
+        chip("−") { editor.setZoom(editor.zoom / 1.25) }.help("缩小 ⌘−")
+        chip("\(editor.zoomPercent)%") { editor.setZoom(1) }.help("适应画布 ⌘0")
+        chip("＋") { editor.setZoom(editor.zoom * 1.25) }.help("放大 ⌘+")
       }
       divider
       if editor.expanded {
@@ -319,7 +322,7 @@ struct Bar: View {
         chip("透明", editor.canvasFill == .transparent) { editor.changeFill(.transparent) }.help("将扩展区域设为透明")
         rainbowButton("自定义扩展区域颜色") { editor.chooseMarginColor() }
       } else if editor.isDocument {
-        Text("滚动浏览 · 点击百分比查看全图").font(.system(size: 11))
+        Text(editor.zoom == 1 ? "双击空白处放大 · 拖动移动窗口" : "滚动浏览 · 双击空白处查看全图").font(.system(size: 11))
       } else {
         Text("向外拖手柄扩展画布 · 拖空白处移动窗口 · ⇧ 多选").font(.system(size: 11)).padding(.horizontal, 6)
       }
