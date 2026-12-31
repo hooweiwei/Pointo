@@ -302,8 +302,12 @@ struct Bar: View {
       }
     } else if kind == .select {
       chip("−") { editor.setZoom(editor.zoom / 1.25) }.help("缩小 ⌘−")
-      chip("\(Int((editor.zoom*100).rounded()))%") { editor.setZoom(1) }.help("适应画布 ⌘0")
+      chip("\(editor.zoomPercent)%") { editor.setZoom(1) }.help("适应画布 ⌘0")
       chip("＋") { editor.setZoom(editor.zoom * 1.25) }.help("放大 ⌘+")
+      if editor.isDocument {
+        chip("适宽") { editor.fitWidth() }.help("适应宽度，上下滚动查看")
+        chip("原图") { editor.setZoom(1 / editor.fitScale) }.help("原图尺寸 ⌘1")
+      }
       divider
       if editor.expanded {
         Text("扩展区").font(.system(size: 11))
@@ -313,7 +317,9 @@ struct Bar: View {
           }.buttonStyle(.plain).help(hex == "#FFFFFF" ? "白色" : "黑色")
         }
         chip("透明", editor.canvasFill == .transparent) { editor.changeFill(.transparent) }.help("将扩展区域设为透明")
-        chip("自定义…") { editor.chooseMarginColor() }.help("自定义扩展区域颜色")
+        rainbowButton("自定义扩展区域颜色") { editor.chooseMarginColor() }
+      } else if editor.isDocument {
+        Text("滚动浏览 · 点击百分比查看全图").font(.system(size: 11))
       } else {
         Text("向外拖手柄扩展画布 · 拖空白处移动窗口 · ⇧ 多选").font(.system(size: 11)).padding(.horizontal, 6)
       }
@@ -453,14 +459,15 @@ struct Bar: View {
         dot(c, style.color == c)
       }.buttonStyle(.plain).help("选择颜色 " + c).accessibilityLabel(c)
     }
-    Button {
-      editor.customColor()
-    } label: {
+    rainbowButton("自定义颜色") { editor.customColor() }
+  }
+  func rainbowButton(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
       Circle().fill(
         AngularGradient(
           colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center)
       ).frame(width: 16, height: 16).frame(width: 27, height: 26)
-    }.buttonStyle(.plain).help("自定义颜色").accessibilityLabel("自定义颜色")
+    }.buttonStyle(.plain).help(title).accessibilityLabel(title)
   }
   func dot(_ hex: String, _ active: Bool) -> some View {
     Circle().fill(Color(nsColor: RGB(hex).color)).frame(width: 16, height: 16).overlay(

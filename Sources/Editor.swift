@@ -264,6 +264,20 @@ final class Canvas: NSView {
       }
     }
     ctx.restoreGState()
+    if o.isDocument && !offscreen {
+      let height = o.canvasExtent.height * o.scale
+      if height > bounds.height + 1 {
+        let track = bounds.height - 16
+        let thumb = max(24, track * bounds.height / height)
+        let progress = -(o.pan.y + o.canvasExtent.minY * o.scale) / (height - bounds.height)
+        let rect = CGRect(x: bounds.maxX - 8, y: 8 + progress * (track - thumb), width: 5, height: thumb)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5)
+        NSColor.black.withAlphaComponent(0.45).setFill()
+        path.fill()
+        NSColor.white.withAlphaComponent(0.7).setStroke()
+        path.stroke()
+      }
+    }
     if offscreen {
       let highlight = NSBezierPath(
         roundedRect: bounds.insetBy(dx: 0.3, dy: 0.3), xRadius: 7.7, yRadius: 7.7)
@@ -315,7 +329,8 @@ final class Canvas: NSView {
       owner.setZoom(
         owner.zoom * exp(e.scrollingDeltaY * 0.015), at: convert(e.locationInWindow, from: nil))
     } else if owner.zoom > 1 {
-      owner.moveView(owner.pan.offset(e.scrollingDeltaX, e.scrollingDeltaY))
+      let unit: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 32
+      owner.moveView(owner.pan.offset(e.scrollingDeltaX * unit, e.scrollingDeltaY * unit))
     }
   }
   override func menu(for event: NSEvent) -> NSMenu? { owner?.markMenu(at: point(event)) }
@@ -398,6 +413,33 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   }
   let source: URL?, name: String
   private let initialScale: CGFloat
+  let isDocument: Bool
+  var zoomPercent: Int { Int(((isDocument ? scale : zoom) * 100).rounded()) }
+  private var overviewFocus: CGPoint?
+  private var documentWidth: CGFloat {
+    Self.readingWidth(canvasExtent.width, on: screenRect)
+  }
+  private static func readingWidth(_ width: CGFloat, on screen: CGRect) -> CGFloat {
+    width + 2 * ScreenshotOutline.margin <= screen.width ? width : screen.width * 0.85
+  }
+
+  func fitWidth() {
+    setZoom(documentWidth / canvasExtent.width / fitScale)
+  }
+
+  // Keep the window as tall as the overview. Only its width grows with zoom.
+  private func resizeDocument() {
+    let width = min(documentWidth, canvasExtent.width * scale)
+    let delta = width - canvas.frame.width
+    guard abs(delta) > 0.001 else { return }
+    var frame = window.frame
+    frame.size.width += delta
+    let visible = screenRect
+    frame.origin.x = max(visible.minX, min(frame.minX - delta / 2, visible.maxX - frame.width))
+    window.setFrame(frame, display: false)
+    canvas.setFrameSize(CGSize(width: width, height: canvas.frame.height))
+    outline.frame = window.contentView!.bounds
+  }
   private var displayedExtent: CGRect
   private(set) var fitScale: CGFloat
   private(set) var zoom: CGFloat = 1
@@ -422,9 +464,20 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func setZoom(_ value: CGFloat, at point: CGPoint? = nil) {
     guard before == nil, !outline.cropping, typing == nil else { return }
     let p = point ?? CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
-    let focus = imagePoint(p)
-    zoom = min(16, max(1, value))
-    moveView(p.offset(-focus.x * scale, -focus.y * scale))
+    var focus = imagePoint(p)
+    if isDocument {
+      if value <= 1 && zoom > 1 {
+        overviewFocus = imagePoint(CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
+      } else if value > 1 {
+        if zoom == 1, point == nil, let overviewFocus { focus = overviewFocus }
+        overviewFocus = nil
+      }
+    }
+    let oldWidth = canvas.bounds.width
+    zoom = min(isDocument ? max(16, 4 / fitScale) : 16, max(1, value))
+    if isDocument { resizeDocument() }
+    let x = p.x + (canvas.bounds.width - oldWidth) / 2
+    moveView(CGPoint(x: x - focus.x * scale, y: p.y - focus.y * scale))
     updateDimensions()
     refresh()
   }
@@ -525,6 +578,8 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     let size = renderer.bounds.size
     let (frame, scale) = AnnotationLayout(screen: visible, compact: compact)
       .preview(pixels: size, anchor: anchor)
+    isDocument = anchor == nil && size.height >= 2 * size.width
+      && scale < Self.readingWidth(size.width, on: visible) / size.width
     initialScale = scale
     displayedExtent = renderer.bounds
     fitScale = scale
@@ -568,6 +623,10 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     glow.contentView = AnnotationGlow(image: cg)
     paletteWindow.hasShadow = false
     paletteWindow.acceptsMouseMovedEvents = true
+    if isDocument {
+      zoom = documentWidth / size.width / fitScale
+      resizeDocument()
+    }
     dimensions.contentView = ExportBadge(owner: self)
     updateDimensions()
     switches.becomesKeyOnlyIfNeeded = true
@@ -587,14 +646,32 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
     let layout = AnnotationLayout(screen: visible, compact: compact)
     let maxHeight = visible.height - layout.belowSpace - AnnotationLayout.tagSpace - 2 * margin - 2
     let next = min(initialScale, (visible.width - 2 * margin) / extent.width, max(1, maxHeight) / extent.height)
-    let offset = CGPoint(x: -extent.minX * next, y: -extent.minY * next)
-    let size = CGSize(width: extent.width * next, height: extent.height * next)
+    let reading = isDocument && zoom > 1
+    let previousScale = scale
+    let previousExtent = displayedExtent
+    displayedExtent = extent
+    fitScale = next
+    zoom = reading ? max(1, previousScale / next) : 1
+    let size = CGSize(
+      width: reading ? min(documentWidth, extent.width * scale) : extent.width * next,
+      height: extent.height * next)
+    var offset = CGPoint(x: -extent.minX * scale, y: -extent.minY * scale)
+    if reading {
+      // Keep the visible edge attached to the handle during a margin drag.
+      func adjusted(_ value: CGFloat, _ start: CGFloat, _ end: CGFloat,
+        _ oldStart: CGFloat, _ oldEnd: CGFloat, _ length: CGFloat, _ oldLength: CGFloat) -> CGFloat {
+        if abs(value + oldStart * previousScale) < 1 { return -start * scale }
+        if abs(value + oldEnd * previousScale - oldLength) < 1 { return length - end * scale }
+        return min(-start * scale, max(value, length - end * scale))
+      }
+      offset.x = adjusted(pan.x, extent.minX, extent.maxX, previousExtent.minX,
+        previousExtent.maxX, size.width, canvas.bounds.width)
+      offset.y = adjusted(pan.y, extent.minY, extent.maxY, previousExtent.minY,
+        previousExtent.maxY, size.height, canvas.bounds.height)
+    }
     let frame = CGRect(x: old.minX + pan.x - offset.x,
       y: old.maxY - pan.y + offset.y - size.height - 2 * margin,
       width: size.width + 2 * margin, height: size.height + 2 * margin)
-    displayedExtent = extent
-    fitScale = next
-    zoom = 1
     pan = offset
     window.setFrame(layout.position(frame).frame, display: false)
     canvas.frame = CGRect(origin: CGPoint(x: margin, y: margin), size: size)
@@ -638,7 +715,7 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
   func updateDimensions() {
     let caption = String(Int(cropRect.width)) + " × " + String(Int(cropRect.height)) + " px"
     if let badge = dimensions.contentView as? ExportBadge {
-      badge.stringValue = "⠿  " + caption + (zoom > 1 ? "   \(Int((zoom*100).rounded()))%" : "")
+      badge.stringValue = "⠿  " + caption + (zoom > 1 || isDocument ? "   \(zoomPercent)%" : "")
       badge.invalidateIntrinsicContentSize()
     }
   }
@@ -1132,6 +1209,22 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
       if e.keyCode == 53 { outline.finishCrop(cancel: true) }
       return true
     }
+    if isDocument, before == nil, typing == nil,
+      e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+      let page = canvas.bounds.height * 0.9
+      let destination: CGFloat?
+      switch e.keyCode {
+      case 116: destination = pan.y + page
+      case 121: destination = pan.y - page
+      case 115: destination = -canvasExtent.minY * scale
+      case 119: destination = canvas.bounds.height - canvasExtent.maxY * scale
+      default: destination = nil
+      }
+      if let destination {
+        moveView(CGPoint(x: pan.x, y: destination))
+        return true
+      }
+    }
     if e.isARepeat && ![123, 124, 125, 126].contains(Int(e.keyCode)) { return true }
     if before != nil && e.keyCode != 53 { return true }
     if e.modifierFlags.contains(.command) {
@@ -1148,6 +1241,9 @@ final class Editor: NSObject, ObservableObject, NSWindowDelegate {
         return true
       case 27, 78:
         setZoom(zoom / 1.25)
+        return true
+      case 18 where isDocument:
+        setZoom(1 / fitScale)
         return true
       case 29, 82:
         setZoom(1)

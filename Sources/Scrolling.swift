@@ -373,7 +373,7 @@ final class ScrollSession: ObservableObject {
               step, at: ProcessInfo.processInfo.systemUptime, processing: elapsed)
             {
             case .wait: break
-            case .pause: pause("页面未移动 · 已暂停")
+            case .pause: pause("页面未移动 · 请在正文手动滚动")
             case .advance:
               if target?.advance(
                 upward: upward, factor: pacer.factor, center: stitch.movingCenter, size: rect.size)
@@ -423,7 +423,7 @@ final class ScrollSession: ObservableObject {
     return (
       step,
       refresh ? stitch.preview(back: stitch.rewind, maxHeight: maxPreview) : nil,
-      "\(stitch.width) × \(stitch.height) / \(ScrollStitch.heightLimit(width:stitch.width)) px"
+      "\(stitch.width) × \(stitch.height) px · 高度上限 \(ScrollStitch.heightLimit(width: stitch.width)) px"
     )
   }
 

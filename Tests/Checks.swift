@@ -146,6 +146,37 @@ func runChecks() {
   base.fill(CGRect(x: 0, y: 400, width: 60, height: 120))
   let original = base.makeImage()!
   do {
+    let tall = CGContext(data: nil, width: 1362, height: 5261, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+    let edit = Editor(tall)
+    defer { edit.close(restoreFocus: false) }
+    let width = edit.canvas.bounds.width
+    check(edit.isDocument && edit.zoom > 1 && edit.pan == .zero
+      && abs(width - edit.scale * 1362) < 1, "tall image opens at top, fitted to width")
+    edit.choose(.rect)
+    edit.moveView(CGPoint(x: 0, y: -99999))
+    let bottom = edit.imagePoint(CGPoint(x: 0, y: edit.canvas.bounds.height))
+    check(abs(bottom.y - 5261) < 0.01, "document scroll reaches last row")
+    let start = edit.imagePoint(CGPoint(x: 80, y: edit.canvas.bounds.height - 90))
+    edit.down(start, double: false)
+    edit.drag(start.offset(55, 55), shift: false)
+    edit.endDrag()
+    check(edit.sheet.marks.first?.a == start && edit.output()?.height == 5261,
+      "scrolled annotation uses source coordinates and exports full height")
+    edit.setZoom(1)
+    check(edit.canvas.bounds.width < width && edit.pan == .zero, "document overview")
+    edit.fitWidth()
+    check(abs(edit.canvas.bounds.width - width) < 1, "restore document width")
+    check(abs(edit.imagePoint(CGPoint(x: 0, y: edit.canvas.bounds.height)).y - bottom.y) < 0.01,
+      "return from overview to last reading position")
+    edit.setZoom(1 / edit.fitScale)
+    check(edit.zoomPercent == 100 && abs(edit.scale - 1) < 0.001, "document native size")
+    edit.setCrop(CGRect(x: -12, y: 0, width: 1374, height: 5261))
+    check(edit.zoomPercent == 100 && edit.sheet.marks.first?.a == start,
+      "document expansion preserves zoom and marks")
+  }
+  do {
     let edit = Editor(original)
     edit.choose(.select)
     let p = CGPoint(x: 90, y: 90)
