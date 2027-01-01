@@ -179,8 +179,14 @@ final class Preferences: ObservableObject {
         guard
           GetEventParameter(
             event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
-            MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr, id.signature == 0x504F_494E,
-          id.id > 0, id.id <= UInt32(globalActions.count)
+            MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr
+        else { return OSStatus(eventNotHandledErr) }
+        if id.signature == SelectionKeys.signature {
+          let code = UInt16(truncatingIfNeeded: id.id)
+          DispatchQueue.main.async { controller.selector?.handleHotKey(code) }
+          return noErr
+        }
+        guard id.signature == 0x504F_494E, id.id > 0, id.id <= UInt32(globalActions.count)
         else { return OSStatus(eventNotHandledErr) }
         let index = Int(id.id) - 1
         DispatchQueue.main.async {

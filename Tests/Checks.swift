@@ -2219,6 +2219,28 @@ func runChecks() {
   view.snapping = false
   view.hover(CGPoint(x: 20, y: 20))
   check(view.hovered == nil, "manual selection only")
+  let passive = RegionSelector(screen: testScreen)
+  let previousKey = NSApp.keyWindow
+  passive.begin(keepingFocus: true)
+  pump()
+  check(!passive.window.canBecomeKey && !passive.window.isKeyWindow
+    && NSApp.keyWindow === previousKey, "live screenshot preserves keyboard focus")
+  passive.handleHotKey(49)
+  check(passive.view.snapping, "passive space toggles snapping")
+  passive.handleHotKey(53)
+  check(!passive.window.isVisible, "passive escape dismisses selector")
+  let confirm = RegionSelector(screen: testScreen)
+  confirm.view.snapping = true
+  confirm.view.loadWindows = { [SnapWindow(id: 42, frame: testScreen.frame)] }
+  confirm.onFinish = { target = $0 }
+  target = nil
+  confirm.begin(keepingFocus: true)
+  confirm.view.hovered = confirm.view.candidates.first
+  confirm.handleHotKey(36)
+  if case .window(let window) = target {
+    check(window.id == 42 && !confirm.window.isVisible, "passive return accepts window")
+  } else { check(false, "passive return missed window") }
+  check(SelectionKeys() != nil, "selection shortcuts released after dismissal")
   let live = RegionSelector(screen: testScreen)
   live.view.snapping = true
   live.view.loadWindows = { [SnapWindow(id: 9, frame: live.view.bounds)] }
@@ -2279,35 +2301,38 @@ func runChecks() {
   sendKey(53)
   check(cancelled && !live.window.isVisible, "escape dismisses panel")
   live.view.loadWindows = nil
-  for drag in [false, true] {
-    let panel = RegionSelector(screen: testScreen)
-    panel.view.snapping = true
-    let bounds = panel.view.bounds
-    panel.view.loadWindows = { [SnapWindow(id: 42, frame: bounds)] }
-    target = nil
-    panel.onFinish = { target = $0 }
-    panel.begin()
-    pump()
-    func dispatchMouse(_ type: NSEvent.EventType, _ p: CGPoint) {
-      panel.window.sendEvent(
-        NSEvent.mouseEvent(
-          with: type, location: panel.view.convert(p, to: nil),
-          modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: panel.window.windowNumber,
-          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+  for passiveMode in [false, true] {
+    for drag in [false, true] {
+      let panel = RegionSelector(screen: testScreen)
+      panel.view.snapping = true
+      let bounds = panel.view.bounds
+      panel.view.loadWindows = { [SnapWindow(id: 42, frame: bounds)] }
+      target = nil
+      panel.onFinish = { target = $0 }
+      panel.begin(keepingFocus: passiveMode)
+      check(panel.window.canBecomeKey != passiveMode, "requested selection mode")
+      pump()
+      func dispatchMouse(_ type: NSEvent.EventType, _ p: CGPoint) {
+        panel.window.sendEvent(
+          NSEvent.mouseEvent(
+            with: type, location: panel.view.convert(p, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+      }
+      let start = CGPoint(x: 200, y: 200)
+      let end = drag ? CGPoint(x: 300, y: 280) : start
+      dispatchMouse(.leftMouseDown, start)
+      if drag { dispatchMouse(.leftMouseDragged, end) }
+      dispatchMouse(.leftMouseUp, end)
+      switch target {
+      case .window(let w): check(!drag && w.id == 42, "panel click dispatch")
+      case .region(let r):
+        check(drag && r == CGRect(x: 200, y: 200, width: 100, height: 80), "panel drag dispatch")
+      default: check(false, "panel dispatch missed")
+      }
+      check(!panel.window.isVisible, "no leftover selection frame")
     }
-    let start = CGPoint(x: 200, y: 200)
-    let end = drag ? CGPoint(x: 300, y: 280) : start
-    dispatchMouse(.leftMouseDown, start)
-    if drag { dispatchMouse(.leftMouseDragged, end) }
-    dispatchMouse(.leftMouseUp, end)
-    switch target {
-    case .window(let w): check(!drag && w.id == 42, "panel click dispatch")
-    case .region(let r):
-      check(drag && r == CGRect(x: 200, y: 200, width: 100, height: 80), "panel drag dispatch")
-    default: check(false, "panel dispatch missed")
-    }
-    check(!panel.window.isVisible, "no leftover selection frame")
   }
   let symbols =
     Tool.allCases.map(\.symbol)

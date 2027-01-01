@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import ScreenCaptureKit
 
 // Keep Pointo overlays out of captures, but allow the visible settings window.
@@ -307,25 +308,54 @@ final class SelectionView: NSView {
     if event.keyCode == 15, continuous, let previousRect, startPoint == nil,
       event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
       onFinish?(.region(previousRect))
-    } else if event.keyCode == 49 {
-      guard !event.isARepeat, startPoint == nil else { return }
+    } else if [49, 53, 36, 76].contains(event.keyCode) {
+      if !event.isARepeat { selectionKey(event.keyCode) }
+    } else {
+      super.keyDown(with: event)
+    }
+  }
+
+  func selectionKey(_ code: UInt16) {
+    if code == 49 {
+      guard startPoint == nil else { return }
       snapping.toggle()
       if snapping { candidates = loadWindows?() ?? [] }
       hover(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil))
       needsDisplay = true
-    } else if event.keyCode == 53 {
+    } else if code == 53 {
       onCancel?()
     }  // Esc
-    else if [36, 76].contains(event.keyCode) {  // Enter / 小键盘回车
+    else if [36, 76].contains(code) {  // Enter / 小键盘回车
       if let r = selectionRect {
         onFinish?(.region(r))
       } else if !dragged, let hovered {
         accept(hovered)
       }
-    } else {
-      super.keyDown(with: event)
     }
   }
+}
+
+private final class SelectionPanel: NSPanel {
+  var passive = false
+  override var canBecomeKey: Bool { !passive }
+}
+
+// Capture only these keys while the overlay is visible. No global keyboard monitor.
+final class SelectionKeys {
+  static let signature: OSType = 0x50534C43
+  private var refs: [EventHotKeyRef] = []
+
+  init?() {
+    for code: UInt32 in [53, 49, 36, 76] {
+      var ref: EventHotKeyRef?
+      let id = EventHotKeyID(signature: Self.signature, id: code)
+      guard RegisterEventHotKey(code, 0, id, GetEventDispatcherTarget(), 0, &ref) == noErr,
+        let ref else { return nil }
+      refs.append(ref)
+    }
+  }
+
+  deinit { for ref in refs { UnregisterEventHotKey(ref) } }
 }
 
 final class RegionSelector: NSObject, NSWindowDelegate {
@@ -336,7 +366,7 @@ final class RegionSelector: NSObject, NSWindowDelegate {
 
   init(screen: NSScreen) {
     view = SelectionView(frame: NSRect(origin: .zero, size: screen.frame.size))
-    let panel = ToolPanel(
+    let panel = SelectionPanel(
       contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
       defer: false)
     panel.hidesOnDeactivate = false
@@ -355,11 +385,27 @@ final class RegionSelector: NSObject, NSWindowDelegate {
     view.onCancel = { [weak self] in self?.cancel() }
   }
 
-  func begin() {
+  private var keys: SelectionKeys?
+
+  func handleHotKey(_ code: UInt16) {
+    if keys != nil { view.selectionKey(code) }
+  }
+
+  func begin(keepingFocus: Bool = false) {
     window.delegate = self
     NSCursor.crosshair.set()
-    window.makeKeyAndOrderFront(nil)
-    window.makeFirstResponder(view)
+    if keepingFocus, let panel = window as? SelectionPanel, let keys = SelectionKeys() {
+      self.keys = keys
+      panel.passive = true
+      panel.becomesKeyOnlyIfNeeded = true
+      view.addTrackingArea(NSTrackingArea(rect: .zero,
+        options: [.activeAlways, .mouseMoved, .inVisibleRect], owner: view, userInfo: nil))
+      panel.orderFrontRegardless()
+    } else {
+      // Keep keyboard cancellation available if another app owns a shortcut.
+      window.makeKeyAndOrderFront(nil)
+      window.makeFirstResponder(view)
+    }
     if view.snapping { view.candidates = view.loadWindows?() ?? [] }
     view.hover(view.convert(window.mouseLocationOutsideOfEventStream, from: nil))
   }
@@ -367,6 +413,7 @@ final class RegionSelector: NSObject, NSWindowDelegate {
   func windowDidResignKey(_ notification: Notification) { cancel() }
 
   private func dismiss() {
+    keys = nil
     window.delegate = nil
     view.onFinish = nil
     view.onCancel = nil
@@ -442,7 +489,7 @@ extension AppController {
         self.take(region, on: screen, id: displayID, repeating: repeating, delay: delay)
       }
     }
-    s.begin()
+    s.begin(keepingFocus: !long && delay == 0)
   }
 
   func take(
